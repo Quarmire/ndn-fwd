@@ -1118,9 +1118,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             ));
             let base = hop_base(cx, &channel, &mut sender, &mut [&mut dave], &relay_device)?;
             sender.ok(cx, &format!("emit {SPACE} {POS} 10 100 b"))?;
-            dave.until(cx, "the newest of the 10 messages of the burst", BURST, |d| {
-                d.burst_ended("b-", 10)
-            })?;
+            dave.until(
+                cx,
+                "the newest of the 10 messages of the burst",
+                BURST,
+                |d| d.burst_ended("b-", 10),
+            )?;
             let got = dave.gots("b-");
             latest_burst(&dave.node, &got, "b-", 10)?;
             carol.settle(cx, Duration::from_millis(500))?;
@@ -1373,9 +1376,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 },
             )?;
             sender.ok(cx, &format!("emit {SPACE} {POS} 5 100 e"))?;
-            dave.until(cx, "the newest of the 5 messages of the burst", BURST, |d| {
-                d.burst_ended("e-", 5)
-            })?;
+            dave.until(
+                cx,
+                "the newest of the 5 messages of the burst",
+                BURST,
+                |d| d.burst_ended("e-", 5),
+            )?;
             latest_burst(&dave.node, &dave.gots("e-"), "e-", 5)?;
             dave.until(cx, "the committed entry as a kept item", CONVERGE, |d| {
                 d.kept(NOTE).len() >= 2
@@ -1517,7 +1523,12 @@ fn latest_burst(node: &str, got: &[(u64, String)], prefix: &str, count: usize) -
             .strip_prefix(prefix)
             .and_then(|n| n.parse::<usize>().ok())
             .filter(|i| *i < count)
-            .ok_or_else(|| format!("{node} got {text:?}, no message of the burst {prefix}0..{prefix}{}", count - 1))?;
+            .ok_or_else(|| {
+                format!(
+                    "{node} got {text:?}, no message of the burst {prefix}0..{prefix}{}",
+                    count - 1
+                )
+            })?;
         if last.is_some_and(|l| index <= l) {
             return Err(format!(
                 "{node} got {text:?} after {prefix}{}: an older or a repeated message after a \
@@ -1565,15 +1576,15 @@ mod tests {
 
     #[test]
     fn an_older_message_after_a_newer_fails() {
-        let err = latest_burst("carol", &got(&[(7, 0), (11, 2), (13, 1), (15, 3)]), "a-", 4)
-            .unwrap_err();
+        let err =
+            latest_burst("carol", &got(&[(7, 0), (11, 2), (13, 1), (15, 3)]), "a-", 4).unwrap_err();
         assert!(err.contains("older or a repeated"), "{err}");
     }
 
     #[test]
     fn a_repeated_message_fails() {
-        let err = latest_burst("carol", &got(&[(7, 0), (9, 1), (11, 1), (13, 2)]), "a-", 3)
-            .unwrap_err();
+        let err =
+            latest_burst("carol", &got(&[(7, 0), (9, 1), (11, 1), (13, 2)]), "a-", 3).unwrap_err();
         assert!(err.contains("older or a repeated"), "{err}");
     }
 
