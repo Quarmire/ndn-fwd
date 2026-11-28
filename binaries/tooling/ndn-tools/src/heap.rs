@@ -191,8 +191,9 @@
 //!   acknowledges a receiver, so an answer says so: `"delivery":{"confirmed":false,"note"}`
 //!   (start the receivers' `get` first). Answer `{"space","path","mode","stand_secs","len",
 //!   "delivery"}`; a refusal says why and what to do (`NotWriter`: `ask-owner`;
-//!   `NotReady`, `Congested`: `retry-later`; `TooLarge`, a mode the path has no stream for:
-//!   `fix-request`).
+//!   `NotReady`, `Congested`: `retry-later`; `TooLarge` (a message over 64 MiB, the heap's value
+//!   cap: a larger message is sent as fragments up to it, channel.md §19; or a mode the path has
+//!   no stream for): `fix-request`).
 //! - `get <space> <path> [--prefix] [--no-kept] [--no-live] [--mode latest|reliable|window]
 //!   [--verified]`: from now on, as lines (below) until the process ends, the values at the
 //!   path (with `--prefix`: at it and below it; `/` is every path) the way `Heap::get` merges
