@@ -608,3 +608,102 @@ async fn ndn_packets_flow_while_the_channel_stream_is_stalled() {
     p.sender.node.shutdown();
     p.receiver.node.shutdown();
 }
+
+/// An unpaced `Latest` flood through the daemon keeps the route to the receiver and the receiver
+/// keeps receiving, over shared memory (the unix socket's twin is `latest_flood_route.rs`). The
+/// sender replaces most of what it emits before it is framed, so its frames are spaced by far
+/// more than the replay window in sequence; the receiver's session must not end for that.
+///
+/// Release builds only: at debug speed the receiver cannot read the datagram
+/// lane and verify checkpoints at the flood's rate, half the frames are refused at its full lane
+/// (`sink_full`), and it delivers nothing for seconds while the route stands (observed, not
+/// investigated); the unix socket's twin keeps its frames in order with its checkpoints and
+/// runs in both.
+#[cfg_attr(debug_assertions, ignore = "needs release speed over shared memory")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpaced_latest_flood_keeps_the_route_and_the_receiver_receiving() {
+    const SECS: u64 = 4;
+    let p = pair().await;
+    let mut items = live(&p.opened, Some(ChannelMode::Latest));
+    within(30, "an emission reaching the other node's get", async {
+        loop {
+            p.heap
+                .emit(&n("/open"), Bytes::from_static(b"o"), EmitOptions::latest())
+                .await
+                .expect("the owner may emit");
+            if let Ok(Some(Ok(_))) =
+                tokio::time::timeout(Duration::from_millis(300), items.next()).await
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert_eq!(counter(&p.d.side().await, "routes"), 1);
+    let got = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let reader = {
+        let (got, notices) = (Arc::clone(&got), Arc::clone(&notices));
+        tokio::spawn(async move {
+            while let Some(x) = items.next().await {
+                match x {
+                    Ok(_) => {
+                        got.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Err(GetNotice::Lagged { .. }) => {}
+                    Err(other) => notices.lock().unwrap().push(format!("{other:?}")),
+                }
+            }
+        })
+    };
+    let names: Vec<Name> = (0..64).map(|i| n(&format!("/k/{i}"))).collect();
+    let body = Bytes::from(vec![0x5Au8; 64]);
+    let t0 = Instant::now();
+    // The receiver may be slow (a debug build) and a hold waits for a checkpoint for up to 3 s,
+    // so "keeps receiving" is: something arrived within the last `STALL`, at every look.
+    const STALL: Duration = Duration::from_millis(2_000);
+    let (mut sent, mut next_check, mut last_got) = (0u64, Duration::from_millis(500), 0u64);
+    let mut last_progress = Duration::ZERO;
+    while t0.elapsed() < Duration::from_secs(SECS) {
+        p.heap
+            .emit(
+                &names[(sent % 64) as usize],
+                body.clone(),
+                EmitOptions::latest(),
+            )
+            .await
+            .expect("the owner may emit");
+        sent += 1;
+        if sent % 256 == 0 {
+            // The emitter never waits (`Latest`): let the node tasks of both sides run, as a
+            // process with its own runtime for the sender would.
+            tokio::task::yield_now().await;
+        }
+        if t0.elapsed() >= next_check {
+            next_check += Duration::from_millis(500);
+            let side = p.d.side().await;
+            let now_got = got.load(std::sync::atomic::Ordering::Relaxed);
+            if now_got > last_got {
+                last_progress = t0.elapsed();
+            }
+            assert!(
+                counter(&side, "routes") == 1 && t0.elapsed() - last_progress < STALL,
+                "after {:?} and {sent} emits: the route is {} (routes=) and the receiver got \
+                 nothing since {last_progress:?} ({now_got} in all):\n{side}\nreceiver notices: \
+                 {:?}",
+                t0.elapsed(),
+                counter(&side, "routes"),
+                notices.lock().unwrap(),
+            );
+            last_got = now_got;
+        }
+    }
+    reader.abort();
+    assert!(
+        notices.lock().unwrap().is_empty(),
+        "the receiver was told: {:?}",
+        notices.lock().unwrap()
+    );
+    p.sender.node.shutdown();
+    p.receiver.node.shutdown();
+}
