@@ -233,18 +233,23 @@
 //! - `quit` (or end of input).
 //!
 //! The node this tool starts runs its channels through the daemon it connects to
-//! (`attach_forwarder`): `emit` and `get` send and receive a channel's frames as side records on
-//! the daemon's face socket (a channel frame, marker octet `0x00`, is not an NDN packet, and the
-//! socket carries it beside the NDN packets, ndn-rs `docs/specs/channel.md` §14.9), and the
-//! daemon's side table routes them. The tool has to run over the unix socket alone, which it
-//! does; `attach_forwarder` also says to the daemon, with the hello record, that this client
-//! reads side records (a daemon sends one only to a client that said so: an older client
-//! would be put out of step by it, §14.9). A start where the connection carries no channel
-//! frames fails with the reason and what to do instead of leaving `emit` and `get` to do
-//! nothing. Two tool processes on one daemon, or on two daemons linked over QUIC (the
+//! (`attach_forwarder`), over **one plane for packets and frames alike**: the shared-memory data
+//! plane (`ndn_ipc_shm::install`, the default), where `emit` and `get` send and receive a
+//! channel's frames on lanes of the daemon's shared-memory ring beside the NDN packets (a
+//! datagram lane and a stream lane; a stream frame is held, never dropped, while a receiver does
+//! not read; ndn-rs `docs/specs/channel.md` §14.9), and the daemon's side table routes them.
+//! `--unix-only` keeps the tool on the daemon's unix socket instead, where the frames go as
+//! side records beside the NDN packets (a channel frame, marker octet `0x00`, is not an NDN
+//! packet); `attach_forwarder` says to the daemon, with the hello record or one word of the
+//! ring's region, that this client reads channel frames (a daemon sends one only to a client
+//! that said so: an older client would be put out of step by it, §14.9). A daemon that
+//! predates the ring's lanes hands the tool a ring without them, and the tool then carries
+//! no channel frame on it: use `--unix-only` there. A start where the connection carries no
+//! channel frames fails with the reason and what to do instead of leaving `emit` and `get` to
+//! do nothing. Two tool processes on one daemon, or on two daemons linked over QUIC (the
 //! `notes` scenario of `testbed/e2e`, a laptop and a phone of one person), exchange
 //! emissions: the receiver's `get` first, then the sender's `emit`. A daemon that predates the
-//! record closes the connection on the hello: run the daemon of this build.
+//! record closes the unix connection on the hello: run the daemon of this build.
 //!
 //! Output lines: `{"ready":{"device","writer"}}` once the layer runs; per verb
 //! `{"verb":…,"ok":{…}}` or `{"verb":…,"error":{"message","retry","next",
@@ -378,6 +383,11 @@ struct Cli {
     #[arg(long = "holder", value_name = "DEVICE", value_parser = parse_holder)]
     holder: Vec<Name>,
 
+    /// Reach the daemon over its unix socket alone, for packets and channel frames. The default
+    /// is the shared-memory data plane, which carries both.
+    #[arg(long)]
+    unix_only: bool,
+
     #[arg(long, default_value_t = ndn_config::ManagementConfig::default().face_socket)]
     face_socket: String,
 }
@@ -445,6 +455,12 @@ async fn main() -> Result<()> {
     let keys = Arc::new(keys);
     let keyring = Arc::clone(keys.keyring());
 
+    // One plane for packets and channel frames: every connection of this process to the daemon
+    // attaches a shared-memory ring (the fallback, where a ring cannot be made, is the unix
+    // socket, which carries both as well).
+    if !cli.unix_only {
+        ndn_ipc_shm::install();
+    }
     let face = ndn_app::Node::connect(&cli.face_socket)
         .await
         .map_err(|e| anyhow!("connect to the forwarder at {}: {e}", cli.face_socket))?;

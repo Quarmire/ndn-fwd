@@ -151,6 +151,9 @@ tempfile      = "3"
 # Capability-scoped shm:// face integration test (tests/shm_capability_face.rs).
 ndn-face-shm  = { workspace = true }
 bytes         = { workspace = true }
+# Two heap nodes on one daemon over the shared-memory data plane (tests/shm_channels.rs).
+ndn-heap      = { workspace = true }
+ndn-ipc-shm   = { workspace = true }
 # ws_e2e example: Sink/Stream ext for the WebSocket client round-trip.
 futures       = { workspace = true }
 

@@ -165,6 +165,9 @@ impl FaceProvisioner for ShmProvisioner {
         // token in the (signed) face-create command. Create an ANONYMOUS region
         // (no named SHM object / FIFOs) and hand its fds over a token-derived,
         // unguessable control socket — nothing crosses the wire but the token.
+        // The face is made with its channel lanes (channel.md §14.9): the rings that carry
+        // channel frames beside the NDN packets, so that an app on this plane needs no unix
+        // socket for `emit` and `get`. It carries none to a client that has not opened them.
         if let Some(tok) = req.params.shm_control_token.as_ref() {
             if tok.len() != 32 {
                 return Err(ProvisionError::Server(
@@ -175,8 +178,8 @@ impl FaceProvisioner for ShmProvisioner {
             token.copy_from_slice(tok);
 
             let (face, fds) = match req.params.mtu {
-                Some(m) => ndn_face_shm::ShmFace::create_anon_for_mtu(face_id, m as usize),
-                None => ndn_face_shm::ShmFace::create_anon(face_id),
+                Some(m) => ndn_face_shm::ShmFace::create_anon_channel_for_mtu(face_id, m as usize),
+                None => ndn_face_shm::ShmFace::create_anon_channel(face_id),
             }
             .map_err(|e| ProvisionError::Server(format!("SHM creation failed: {e}")))?;
 
