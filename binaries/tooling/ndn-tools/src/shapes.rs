@@ -108,7 +108,7 @@ fn withdrawal(i: &EntryId, why: &Refusal) -> Value {
 
 /// An item of a `get`: `{"path","by","writer","kind"}` and the value as an item shows it
 /// (`len`, `text`/`hex`/`sha256`); a kept one adds `id`, `as_of_ms` and `removed`, an emitted one
-/// `seq`, `stands_ms` and `verified` (whether a signed checkpoint of the sender listed the frame
+/// `seq`, `slot` (the author slot of its channel: 0 the device's own node), `stands_ms` and `verified` (whether a signed checkpoint of the sender listed the frame
 /// before it was given: `false` for a `Prompt` get, `true` for `--verified`), an answer to a query
 /// `query` (its id), `via`, `refusal` (`{"code","text"}` when the server's handler refused, else
 /// `null`: the value is then empty) and `proof` (the signed query and the signed answer in hex,
@@ -128,6 +128,7 @@ pub fn got(g: &Got) -> Value {
         Kind::Emitted(e) => {
             m.insert("kind".into(), json!("emitted"));
             m.insert("seq".into(), json!(e.seq));
+            m.insert("slot".into(), json!(e.slot));
             m.insert("stands_ms".into(), json!(e.stands.map(millis)));
             m.insert("verified".into(), json!(e.verified));
         }
@@ -748,6 +749,7 @@ mod tests {
         let emitted = got(&got_of(
             Kind::Emitted(Emitted {
                 seq: 42,
+                slot: 3,
                 stands: Some(Duration::from_secs(30)),
                 verified: false,
             }),
@@ -755,12 +757,14 @@ mod tests {
         ));
         assert_eq!(emitted["kind"], "emitted");
         assert_eq!(emitted["seq"], 42);
+        assert_eq!(emitted["slot"], 3, "the author slot, with seq the identity of the emission");
         assert_eq!(emitted["stands_ms"], 30_000);
         assert_eq!(emitted["hex"], "ff");
         assert!(emitted.get("id").is_none());
         let live = got(&got_of(
             Kind::Emitted(Emitted {
                 seq: 43,
+                slot: 0,
                 stands: None,
                 verified: true,
             }),
