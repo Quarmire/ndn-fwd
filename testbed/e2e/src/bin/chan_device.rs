@@ -399,8 +399,13 @@ fn notice_event(n: &GetNotice) -> Value {
         GetNotice::KeptEnded { why } => {
             json!({"ev": "notice", "kind": "kept-ended", "why": why})
         }
-        GetNotice::Retracted { writer, from, to } => json!({
-            "ev": "notice", "kind": "retracted", "writer": writer.to_string(),
+        GetNotice::Retracted {
+            writer,
+            slot,
+            from,
+            to,
+        } => json!({
+            "ev": "notice", "kind": "retracted", "writer": writer.to_string(), "slot": slot,
             "from": from, "to": to,
         }),
         other => json!({"ev": "notice", "kind": "other", "debug": format!("{other:?}")}),
@@ -412,12 +417,14 @@ fn alert_event(a: &Alert) -> Value {
         Alert::ChannelForgery {
             writer,
             channel,
+            slot,
             key_epoch,
             seq,
             via,
         } => json!({
             "ev": "alert", "kind": "channel-forgery", "writer": writer.to_string(),
-            "channel": format!("{channel:016x}"), "key_epoch": key_epoch, "seq": seq, "via": via.0,
+            "channel": format!("{channel:016x}"), "slot": slot, "key_epoch": key_epoch,
+            "seq": seq, "via": via.0,
         }),
         other => json!({"ev": "alert", "kind": "other", "debug": format!("{other:?}")}),
     }

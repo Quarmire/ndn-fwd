@@ -216,13 +216,33 @@ pub fn notice(n: &GetNotice) -> Value {
                            part goes on: get again; it either goes on or is refused with the \
                            same reason, which says what to do",
         }),
-        GetNotice::Retracted { writer, from, to } => json!({
+        GetNotice::Retracted {
+            writer,
+            slot,
+            from,
+            to,
+        } => json!({
             "kind": "retracted",
             "writer": writer.to_string(),
+            "slot": slot,
             "from": from,
             "to": to,
             "what_to_do": "a signed checkpoint contradicts these emissions: discard what this get \
-                           delivered from this writer with an emitted seq from `from` to `to`",
+                           delivered from this writer and this author slot with an emitted seq \
+                           from `from` to `to`",
+        }),
+        GetNotice::AuthorEnded {
+            writer,
+            slot,
+            reason,
+        } => json!({
+            "kind": "author-ended",
+            "writer": writer.to_string(),
+            "slot": slot,
+            "why": reason.to_string(),
+            "what_to_do": "one author slot of this writer ended (its items carried this `slot`) \
+                           while the writer's other slots and the rest of this get go on: stop \
+                           expecting items from that slot; get again when its items are wanted",
         }),
         GetNotice::QueryFailed { server, why } => json!({
             "kind": "query-failed",
@@ -298,6 +318,7 @@ fn alert(a: &Alert) -> Value {
         Alert::ChannelForgery {
             writer,
             channel,
+            slot,
             key_epoch,
             seq,
             via,
@@ -305,6 +326,7 @@ fn alert(a: &Alert) -> Value {
             "kind": "channel-forgery",
             "writer": writer.to_string(),
             "channel": format!("{channel:016x}"),
+            "slot": slot,
             "key_epoch": key_epoch,
             "seq": seq,
             "via": via.0,
@@ -322,12 +344,14 @@ fn alert(a: &Alert) -> Value {
         Alert::ChannelCheckpoint {
             writer,
             channel,
+            slot,
             key_epoch,
             via,
         } => json!({
             "kind": "channel-checkpoint",
             "writer": writer.to_string(),
             "channel": format!("{channel:016x}"),
+            "slot": slot,
             "key_epoch": key_epoch,
             "via": via.0,
             "what_to_do": "a checkpoint of this channel opened under the channel key and was \
@@ -757,7 +781,10 @@ mod tests {
         ));
         assert_eq!(emitted["kind"], "emitted");
         assert_eq!(emitted["seq"], 42);
-        assert_eq!(emitted["slot"], 3, "the author slot, with seq the identity of the emission");
+        assert_eq!(
+            emitted["slot"], 3,
+            "the author slot, with seq the identity of the emission"
+        );
         assert_eq!(emitted["stands_ms"], 30_000);
         assert_eq!(emitted["hex"], "ff");
         assert!(emitted.get("id").is_none());
@@ -802,13 +829,26 @@ mod tests {
         assert!(no_path.get("writer").is_none());
         let retracted = notice(&GetNotice::Retracted {
             writer: n("/alice/member/phone"),
+            slot: 2,
             from: 10,
             to: 12,
         });
         assert_eq!(
-            (retracted["from"].as_u64(), retracted["to"].as_u64()),
-            (Some(10), Some(12))
+            (
+                retracted["from"].as_u64(),
+                retracted["to"].as_u64(),
+                retracted["slot"].as_u64()
+            ),
+            (Some(10), Some(12), Some(2))
         );
+        let author_ended = notice(&GetNotice::AuthorEnded {
+            writer: n("/alice/member/phone"),
+            slot: 3,
+            reason: EndReason::Closed,
+        });
+        assert_eq!(author_ended["kind"], "author-ended");
+        assert_eq!(author_ended["slot"], 3);
+        assert_eq!(author_ended["writer"], "/alice/member/phone");
         let withdrawn = notice(&GetNotice::Withdrawn {
             id: entry(),
             why: Refusal::OutsideCut(Cut {
