@@ -1470,7 +1470,7 @@ async fn main() -> Result<()> {
     // the shared-memory faces only: elsewhere the built-in's 501 says there are no rings.
     #[cfg(all(target_os = "linux", feature = "spsc-shm"))]
     extra_modules.push(Arc::new(mgmt_ndn::SideModule::with_ring_attacher(
-        Arc::new(ring_attach::RingFaces),
+        Arc::new(ring_attach::RingFaces::default()),
     )));
     let ndn_handler_task = tokio::spawn(mgmt_ndn::mount_management(
         &engine,

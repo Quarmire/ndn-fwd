@@ -142,6 +142,8 @@ libc             = { workspace = true }
 # Unconditional: face_provision.rs implements the ndn-mgmt provisioning trait
 # with #[async_trait] regardless of which face features are enabled.
 async-trait      = { workspace = true }
+# A ring's secrets are zeroed when the request that carried them is dropped.
+zeroize          = "1"
 # `ndn-fwd adopt` asks the running daemon over its management socket.
 ndn-ipc          = { workspace = true }
 

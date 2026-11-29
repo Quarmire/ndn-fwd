@@ -3252,6 +3252,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -3391,6 +3392,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -3584,6 +3586,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]
