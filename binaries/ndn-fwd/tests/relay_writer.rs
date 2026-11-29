@@ -1,11 +1,12 @@
 //! SHAPES-RING §3.5, a relay ring's writer: the forwarder's own writer face of a ring (a local
 //! reader's copy of a channel it carries) is **pinned** as a sink of the route, and its writer
-//! demotes a slow local reader after **`STREAM_HOLD_MAX / 2` = 5 s** (`RingTiming::relay_writer()`,
-//! `RING_RELAY_HOLD_MAX`), so that one slow local app is demoted before the source lane gives up on
-//! the whole sink after `STREAM_HOLD_MAX` = 10 s (`stream_stalled`, `stream_demoted`).
+//! demotes a slow local reader after **`RING_HOLD_MAX / 2` = 1 s** (`RingTiming::relay_writer()`,
+//! `RING_RELAY_HOLD_MAX`: under the receivers' 3 s silence bound, channel.md §13.12 item 83), so
+//! that one slow local app is demoted before the source lane gives up on the whole sink after
+//! `STREAM_HOLD_MAX` = 10 s (`stream_stalled`, `stream_demoted`).
 //!
 //! The test shortens both clocks' shared base to run in seconds: the relay writer's bound is 400 ms
-//! here (production: 5 s, the half of the lane's 10 s, which the test does not shorten: the lane
+//! here (production: 1 s, the half of the ring's 2 s, which the test does not shorten: the lane
 //! bound stays what it is, so the invariant tested is the ORDER of the two bounds, never a timing
 //! of the machine). A slow audience reader never reads; a fast one and a link-like sink drain.
 #![cfg(all(target_os = "linux", feature = "spsc-shm"))]
