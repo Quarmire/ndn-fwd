@@ -160,7 +160,9 @@ impl Daemon {
         Arc::new(IpcConnection::new(client))
     }
 
-    async fn node(&self, dev: &Dev) -> Attached {
+    /// A node attached to the daemon. `datagram_max` is the largest datagram frame it sends
+    /// (`None`: what the daemon's sinks take).
+    async fn node(&self, dev: &Dev, datagram_max: Option<usize>) -> Attached {
         let conn = self.ipc().await;
         let sync = self.ipc().await;
         let app = ndn_app::Node::from_connection(Arc::clone(&conn) as Arc<dyn Connection>);
@@ -181,8 +183,11 @@ impl Daemon {
         )
         .await
         .expect("the node starts over the shared-memory plane");
-        node.attach_forwarder()
-            .expect("the shared-memory connection carries channel frames");
+        match datagram_max {
+            Some(max) => node.attach_forwarder_with(max),
+            None => node.attach_forwarder(),
+        }
+        .expect("the shared-memory connection carries channel frames");
         Attached { node, conn, demux }
     }
 
@@ -218,10 +223,15 @@ struct Pair {
 }
 
 async fn pair() -> Pair {
+    pair_with(None).await
+}
+
+/// [`pair`] with the sender's datagram frames limited to `datagram_max` octets.
+async fn pair_with(datagram_max: Option<usize>) -> Pair {
     let d = daemon().await;
     let devs = world(&["/alice/laptop", "/alice/phone"]).await;
     let space = n("/alice/32=data/live");
-    let sender = d.node(&devs[0]).await;
+    let sender = d.node(&devs[0], datagram_max).await;
     let heap = within(
         30,
         "the space is made",
@@ -235,7 +245,7 @@ async fn pair() -> Pair {
     )
     .await
     .expect("the space is made over shared memory");
-    let receiver = d.node(&devs[1]).await;
+    let receiver = d.node(&devs[1], None).await;
     let opened = within(30, "the peer opens the space", receiver.node.open(&space))
         .await
         .expect("the space is opened over shared memory");
@@ -453,11 +463,22 @@ fn drops(text: &str) -> u64 {
 /// side table, at the receiving connection as `side_dropped`, at the receiver as `Lagged`):
 /// no frame disappears without a count. `Latest` replaces an older message of a name by a
 /// newer one, so the newest is the only one owed.
+///
+/// The drops are counted in **frames**, and a frame carries up to 255 messages (about three
+/// when the sender is behind and packs what waits): a frame lost loses every name in it, so
+/// names missing against frames counted proves nothing (the test used to fail that way, 854
+/// missing against 525 counted, with no loss uncounted). The sender's frames are therefore
+/// limited to `DATAGRAM_MAX` octets, under what two messages need, so a frame carries one
+/// message and each counted frame accounts for one name at most.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn latest_ends_at_the_newest_and_loses_only_what_is_counted() {
     const NAMES: u64 = 1_000;
     const ROUNDS: u64 = 8;
-    let p = pair().await;
+    const PAYLOAD: usize = 200;
+    const DATAGRAM_MAX: usize = 400;
+    // Two payloads alone pass the room a frame has beyond its 36 octets of header and tag.
+    const _: () = assert!(2 * PAYLOAD > DATAGRAM_MAX - 36);
+    let p = pair_with(Some(DATAGRAM_MAX)).await;
     let mut items = live(&p.opened, Some(ChannelMode::Latest));
     // Wait until the path works end to end.
     within(30, "an emission reaching the other node's get", async {
@@ -480,7 +501,7 @@ async fn latest_ends_at_the_newest_and_loses_only_what_is_counted() {
             p.heap
                 .emit(
                     &n(&format!("/k/{i}")),
-                    payload(round, 200),
+                    payload(round, PAYLOAD),
                     EmitOptions::latest(),
                 )
                 .await
