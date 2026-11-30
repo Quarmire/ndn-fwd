@@ -275,8 +275,10 @@
 //! device.
 //!
 //! Per watched change `{"watch":<space>,"change":{…}}`, the change one of
-//! `{"put":<item>}`, `{"removed":<item>}`, `{"withdrawn":{"id","why"}}` (an
-//! entry refused after the fact, its predecessors return; `why` is the
+//! `{"put":<item>}`, `{"removed":<item>}`, `{"withdrawn":{"id","why"}}` (every
+//! applied entry refused after the fact, whether or not this watch gave it: one a later value
+//! superseded too; a watch of a person the space stopped listing tells, first, those of the
+//! entries it gave that the removal withdrew; the entry it superseded returns; `why` is the
 //! refusal's words, with `cut_of` (the device cut) and `keeps_to` (the seq its tip keeps) when a revocation's cut
 //! withdrew it and `"untrusted":true` when the durable rule refused its
 //! issuer), `{"members":<members>}` and `{"alert":{"kind",…}}`. An alert's `kind` is `equivocation`
