@@ -54,8 +54,8 @@ use ndn_app::EngineAppExt;
 use ndn_engine::{EngineBuilder, EngineConfig, ForwarderEngine};
 use ndn_face_quic::{KeyFingerprint, LinkEndpoint, LinkKey, LinkKeySource, LinkTransportConfig};
 use ndn_heap::{
-    Alert, Change, Config, EmitOptions, Frontier, GetNotice, GetOptions, Heap, Items, Kind,
-    LiveEnd, Name, Node, Readers, Select, Share, Transport, Trust,
+    Alert, Config, EmitOptions, GetNotice, GetOptions, Heap, Items, Kind, LiveEnd, Name, Node,
+    Readers, Select, Share, Transport, Trust,
 };
 use ndn_link::{
     ConfiguredEndpoints, DirectOptions, EngineFaces, LinkSetup, LinkTrust, Links, PeerSpec,
@@ -586,14 +586,20 @@ async fn run(d: &Arc<Device>, line: &str) -> Result<Value, Value> {
         ["watch", space] => {
             let space = nm(space)?;
             let heap = d.heap(&space).await?;
-            let mut changes = heap
-                .watch(&Frontier::new())
-                .await
-                .map_err(|e| heap_failure(&e))?;
             let task = tokio::spawn(async move {
-                while let Some(change) = changes.next().await {
-                    if let Ok(Change::Alert(a)) = change {
-                        print(&alert_event(&a));
+                // The wake rule (heap.md 10.4): the version is read before the alerts it stands
+                // for. An alert is listed once while it stands, so one that repeats is told once.
+                let mut seen = heap.state_version();
+                let mut told: Vec<Alert> = Vec::new();
+                loop {
+                    let listed = heap.alerts();
+                    for a in listed.iter().filter(|a| !told.contains(a)) {
+                        print(&alert_event(a));
+                    }
+                    told = listed;
+                    match heap.state_changed(seen).await {
+                        Some(version) => seen = version,
+                        None => break,
                     }
                 }
             });

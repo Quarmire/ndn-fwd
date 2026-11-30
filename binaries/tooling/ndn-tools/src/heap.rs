@@ -85,9 +85,11 @@
 //!   it reads, and `get` is the stream below), local, never waiting for the network, never
 //!   an emission: `{"space","path","item":<item>|null}` (`null`: never put, or removed).
 //! - `watch <space>`: from now on, first every current head, then every
-//!   change, each as its own line (below), until the process ends. A watch that
-//!   lagged resumes by itself (the layer's `Lagged` is shown, then the
-//!   watch lists the heads again).
+//!   change, each as its own line (below), until the process ends. It is `get` of the whole
+//!   space (kept values only) plus what the space says of itself, read when its state moves:
+//!   the members when they differ from the last told, each alert when newly listed. `get` tells
+//!   no `Lagged` for kept values (a slow watch is given the current heads again by the layer),
+//!   so a watch tells none.
 //! - `follow <space>`: carry the space (`Node::follow`): verify, store and serve
 //!   it, publish no vector entry, hold no read key. Answer `{"space"}`; a
 //!   follower stores nothing it cannot verify, so the host must hold the owner's
@@ -276,8 +278,7 @@
 //! entry refused after the fact, its predecessors return; `why` is the
 //! refusal's words, with `cut_of` (the device cut) and `keeps_to` (the seq its tip keeps) when a revocation's cut
 //! withdrew it and `"untrusted":true` when the durable rule refused its
-//! issuer), `{"members":<members>}`, `{"alert":{"kind",…}}` and
-//! `{"lagged":{"missed","what_to_do"}}`. An alert's `kind` is `equivocation`
+//! issuer), `{"members":<members>}` and `{"alert":{"kind",…}}`. An alert's `kind` is `equivocation`
 //! (`device`, `seq`: a device signed two packets at one name), `outside-cut`
 //! (`id`), `refused` (`id`, `why`, `next`), `rolled-back` (`reserved`, `seen`:
 //! re-enrol the device), `gap-signed` (`after`, `resumed`), `unbacked-counter`
@@ -319,10 +320,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use ndn_app::{Connection, IpcConnection, demux_cert_fetcher};
 use ndn_cert::CutFile;
 use ndn_heap::{
-    Ask, Change, ChannelMode, Clock, Config, CutBound, EmitError, EmitOptions, Frontier, GetNotice,
-    GetOptions, Heap, HeapError, Kind, Live, MembersChange, Modes, Node, PutOptions, Query,
-    QueryPath, Readers, Reply, STAND_MAX, Select, ServeError, Share, Targets, Timestamp, Transport,
-    Trust, Window,
+    Ask, ChannelMode, Clock, Config, CutBound, EmitError, EmitOptions, GetNotice, GetOptions, Heap,
+    HeapError, Kind, Live, MembersChange, Modes, Node, PutOptions, Query, QueryPath, Readers,
+    Reply, STAND_MAX, Select, ServeError, Share, Targets, Timestamp, Transport, Trust, Window,
 };
 use ndn_invite::{IntroPolicy, InviteConfig, InviteError, Invites, Offer, Role};
 use ndn_ipc::{ForwarderClient, MgmtClient};
@@ -891,26 +891,64 @@ async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
                 Err(e) => return Ok(Verb::Usage(e)),
             };
             let heap = heap_of(&h.node, &space).await?;
-            let mut changes = heap.watch(&Frontier::new()).await?;
+            // The kept values of the whole space: what is held, then each change. A slow reader
+            // is given the current values again by the stream itself (heap.md 10.4).
+            let mut items = heap.get(
+                Select::Prefix(Name::root()),
+                GetOptions {
+                    live: Live::Off,
+                    ..GetOptions::default()
+                },
+            )?;
             let watched = space.to_string();
             tokio::spawn(async move {
-                while let Some(item) = changes.next().await {
-                    let lagged = matches!(item, Ok(Change::Lagged { .. }));
-                    let line = match item {
-                        Ok(c) => json!({"watch": watched, "change": shapes::change(&c)}),
-                        Err(e) => json!({"watch": watched, "error": heap_error(&e)}),
-                    };
-                    println!("{line}");
-                    // Fallen behind: read again. The listing is local, so
-                    // the space resumes from the empty frontier.
-                    if lagged {
-                        match heap.watch(&Frontier::new()).await {
-                            Ok(again) => changes = again,
-                            Err(e) => {
-                                println!("{}", json!({"watch": watched, "error": heap_error(&e)}));
-                                return;
+                let say = |change: serde_json::Value| {
+                    println!("{}", json!({"watch": watched, "change": change}));
+                };
+                // What the space says of itself is read, woken by the state counter: the version
+                // is read before the answers it stands for, so a change while they are judged
+                // wakes the next wait at once (heap.md 10.4).
+                let mut seen = heap.state_version();
+                let mut members = heap.members();
+                let mut told = heap.alerts();
+                for alert in &told {
+                    say(shapes::alert_change(alert));
+                }
+                let mut state_open = true;
+                loop {
+                    tokio::select! {
+                        next = items.next() => match next {
+                            Some(Ok(got)) => {
+                                if let Kind::Kept(kept) = &got.kind {
+                                    say(shapes::kept_change(&got, kept));
+                                }
                             }
-                        }
+                            Some(Err(GetNotice::Withdrawn { id, why })) => {
+                                say(shapes::withdrawn_change(&id, &why));
+                            }
+                            Some(Err(other)) => println!(
+                                "{}",
+                                json!({"watch": watched, "notice": notice(&other)})
+                            ),
+                            None => break,
+                        },
+                        version = heap.state_changed(seen), if state_open => match version {
+                            Some(version) => {
+                                seen = version;
+                                let now = heap.members();
+                                if now != members {
+                                    say(shapes::members_change(&now));
+                                    members = now;
+                                }
+                                let listed = heap.alerts();
+                                for alert in listed.iter().filter(|a| !told.contains(a)) {
+                                    say(shapes::alert_change(alert));
+                                }
+                                told = listed;
+                            }
+                            // The node stopped or the space was left: read what is queued.
+                            None => state_open = false,
+                        },
                     }
                 }
             });

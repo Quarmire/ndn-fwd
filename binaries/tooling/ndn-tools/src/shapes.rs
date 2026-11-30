@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use ndn_heap::{
-    Alert, Change, ChannelEvidence, EmitError, EntryId, GetNotice, Got, HeapError, Item, Kind,
+    Alert, ChannelEvidence, EmitError, EntryId, GetNotice, Got, HeapError, Item, Kept, Kind,
     LiveEnd, Members, NextStep, Readers, Refusal, ServeError, Via,
 };
 use ndn_invite::{IntroRefusal, InviteError, Role};
@@ -73,20 +73,37 @@ pub fn role_word(role: Role) -> &'static str {
     }
 }
 
-/// What a watch tells of a change.
-pub fn change(c: &Change) -> Value {
-    match c {
-        Change::Put(i) => json!({"put": item(i)}),
-        Change::Removed(i) => json!({"removed": item(i)}),
-        Change::Withdrawn { id: i, why } => json!({ "withdrawn": withdrawal(i, why) }),
-        Change::Members(m) => json!({"members": members(m)}),
-        Change::Alert(a) => json!({"alert": alert(a)}),
-        Change::Lagged { missed } => json!({"lagged": {
-            "missed": missed,
-            "what_to_do": "changes were dropped while this watch was behind; it lists the \
-                           heads again from the start"
-        }}),
+/// What a watch tells of a kept item `get` gave: `{"put":<item>}`, or `{"removed":<item>}` for a
+/// removal (empty value).
+pub fn kept_change(g: &Got, k: &Kept) -> Value {
+    let i = Item {
+        path: g.path.clone(),
+        bytes: g.bytes.clone(),
+        by: g.author.by.clone(),
+        writer: g.author.writer.clone(),
+        id: k.id.clone(),
+        as_of: k.as_of,
+    };
+    if k.removed {
+        json!({"removed": item(&i)})
+    } else {
+        json!({"put": item(&i)})
     }
+}
+
+/// What a watch tells of `get`'s withdrawal: `{"withdrawn":{"id","why",…}}`.
+pub fn withdrawn_change(i: &EntryId, why: &Refusal) -> Value {
+    json!({ "withdrawn": withdrawal(i, why) })
+}
+
+/// What a watch tells of the space's members after they changed: `{"members":<members>}`.
+pub fn members_change(m: &Members) -> Value {
+    json!({"members": members(m)})
+}
+
+/// What a watch tells of an alert the space listed: `{"alert":{"kind",…}}`.
+pub fn alert_change(a: &Alert) -> Value {
+    json!({"alert": alert(a)})
 }
 
 /// An entry refused after the fact: `{"id","why"}` and, by cause, `cut_of` (the device cut) and
@@ -623,30 +640,48 @@ mod tests {
         assert_eq!(long["sha256"], hex(&Sha256::digest([b'x'; 257])));
     }
 
-    /// A removal and a withdrawal are told as their own change; a withdrawal
-    /// by a revocation's cut names the device and the seq its tip keeps.
+    /// What a watch tells of a kept item `get` gave is a `put`, or a `removed` for a removal, with
+    /// the item's own keys; a withdrawal by a revocation's cut names the device and the seq its
+    /// tip keeps; a member list and an alert are told by `members` and `alert`.
     #[test]
-    fn a_watch_tells_removals_and_withdrawals_by_their_own_keys() {
-        assert!(
-            change(&Change::Removed(item_of(b"")))
-                .get("removed")
-                .is_some()
-        );
-        let withdrawn = change(&Change::Withdrawn {
-            id: entry(),
-            why: Refusal::OutsideCut(Cut {
+    fn a_watch_tells_what_get_and_the_space_say_by_their_own_keys() {
+        let mut kept = Kept::new(entry());
+        let got = |bytes: &[u8], kept: &Kept| Got {
+            path: n("/trip/day1"),
+            bytes: Bytes::copy_from_slice(bytes),
+            author: Author::shared(n("/alice"), n("/alice/member/phone")),
+            kind: Kind::Kept(kept.clone()),
+        };
+        let put = kept_change(&got(b"on the plane", &kept), &kept);
+        assert_eq!(put["put"]["text"], "on the plane");
+        assert_eq!(put["put"]["by"], "/alice");
+        assert_eq!(put["put"]["writer"], "/alice/member/phone");
+        assert_eq!(put["put"]["id"]["seq"], 7);
+        assert!(put.get("removed").is_none());
+        kept.removed = true;
+        let removed = kept_change(&got(b"", &kept), &kept);
+        assert_eq!(removed["removed"]["path"], "/trip/day1");
+        assert!(removed.get("put").is_none());
+        let withdrawn = withdrawn_change(
+            &entry(),
+            &Refusal::OutsideCut(Cut {
                 device: n("/alice/member/phone"),
                 keeps_to: 3,
             }),
-        });
+        );
         assert_eq!(withdrawn["withdrawn"]["cut_of"], "/alice/member/phone");
         assert_eq!(withdrawn["withdrawn"]["keeps_to"], 3);
-        let alert = change(&Change::Alert(Alert::GapSigned {
+        let alert = alert_change(&Alert::GapSigned {
             after: 4,
             resumed: 9,
-        }));
+        });
         assert_eq!(alert["alert"]["kind"], "gap-signed");
-        assert_eq!(change(&Change::Lagged { missed: 2 })["lagged"]["missed"], 2);
+        let members = members_change(&Members {
+            owner: n("/alice"),
+            writers: vec![n("/alice")],
+            readers: Readers::Anyone,
+        });
+        assert_eq!(members["members"]["readers"], "anyone");
     }
 
     /// A public space says `anyone`, a private one lists its persons.
