@@ -206,6 +206,14 @@ pub fn notice(n: &GetNotice) -> Value {
             );
             v
         }
+        GetNotice::WithdrawalsMissed { missed } => json!({
+            "kind": "withdrawals-missed",
+            "missed": missed,
+            "what_to_do": "this stream's queue overflowed and dropped this many withdrawals (a \
+                           mass refusal while the reader was slow): the kept values it gives \
+                           again are right, but which entries were refused is not told; read the \
+                           store's view of what you derived from refused entries again",
+        }),
         GetNotice::LiveEnded(end) => {
             let (kind, why, who) = match end {
                 LiveEnd::Ended { writer, reason } => {
@@ -895,6 +903,12 @@ mod tests {
         assert_eq!(withdrawn["id"]["seq"], 7);
         assert_eq!(withdrawn["cut_of"], "/alice/member/phone");
         assert_eq!(withdrawn["keeps_to"], 3);
+        let missed = notice(&GetNotice::WithdrawalsMissed { missed: 9 });
+        assert_eq!(
+            (missed["kind"].as_str(), missed["missed"].as_u64()),
+            (Some("withdrawals-missed"), Some(9))
+        );
+        assert!(missed["what_to_do"].is_string());
         let kept_ended = notice(&GetNotice::KeptEnded {
             why: "this device's person is no reader of the space any more".into(),
         });

@@ -299,7 +299,8 @@
 //! `kind` one of `lagged` (`missed`: emissions the mode dropped, or answers a slow reader lost),
 //! `withdrawn` (`id`, `why`, as a
 //! watch's: an applied entry was refused after the fact, told whether or not this get gave it; the value that follows
-//! stands), `live-ended` (`end`: `ended` with `writer`, or `no-path`; `why`; `next`),
+//! stands), `withdrawals-missed` (`missed`: withdrawals this get's queue dropped while it was
+//! slow; the values are given again, which entries were refused is not told), `live-ended` (`end`: `ended` with `writer`, or `no-path`; `why`; `next`),
 //! `retracted` (`writer`, `from`, `to`: discard what was delivered with an emitted `seq` in that
 //! range), `query-failed` (`server`, `why`, `next`: one server's query failed) or `answers-done`
 //! (`asked`, `answered`, `refused`, `failed`, `silent`, `not_asked`: every server asked is in
