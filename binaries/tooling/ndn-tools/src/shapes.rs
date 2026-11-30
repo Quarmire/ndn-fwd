@@ -200,9 +200,9 @@ pub fn notice(n: &GetNotice) -> Value {
             let mut v = withdrawal(i, why);
             v["kind"] = json!("withdrawn");
             v["what_to_do"] = json!(
-                "an entry this get delivered was refused after the fact: the value that stands \
-                 is the one that follows, or none (a kept item with removed set) when the path \
-                 has no head left"
+                "an applied entry was refused after the fact (told whether or not this get gave \
+                 it): drop what was derived from it; the value that stands is the one that \
+                 follows, or none (a kept item with removed set) when the path has no head left"
             );
             v
         }

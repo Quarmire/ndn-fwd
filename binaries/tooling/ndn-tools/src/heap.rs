@@ -298,7 +298,7 @@
 //! `{"get":<space>,"notice":{"kind","what_to_do",…}}`,
 //! `kind` one of `lagged` (`missed`: emissions the mode dropped, or answers a slow reader lost),
 //! `withdrawn` (`id`, `why`, as a
-//! watch's: an entry this get delivered was refused after the fact; the value that follows
+//! watch's: an applied entry was refused after the fact, told whether or not this get gave it; the value that follows
 //! stands), `live-ended` (`end`: `ended` with `writer`, or `no-path`; `why`; `next`),
 //! `retracted` (`writer`, `from`, `to`: discard what was delivered with an emitted `seq` in that
 //! range), `query-failed` (`server`, `why`, `next`: one server's query failed) or `answers-done`
