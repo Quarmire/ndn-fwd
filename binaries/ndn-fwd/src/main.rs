@@ -459,7 +459,7 @@ async fn main() -> Result<()> {
         if use_ether {
             for (ether_id, idx) in &pre_allocated_ether_mc {
                 let iface = match &fwd_config.faces[*idx] {
-                    ndn_config::FaceConfig::EtherMulticast { interface } => interface.as_str(),
+                    ndn_config::FaceConfig::EtherMulticast { interface, .. } => interface.as_str(),
                     _ => unreachable!(),
                 };
                 match ndn_face::l2::get_interface_mac(iface) {

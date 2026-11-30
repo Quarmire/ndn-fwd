@@ -359,19 +359,20 @@ async fn run_face_setup_inner(
                     tracing::warn!(target: "face.system", "serial face support not compiled in");
                 }
             }
-            ndn_config::FaceConfig::EtherMulticast { interface } => {
+            ndn_config::FaceConfig::EtherMulticast { interface, ad_hoc } => {
                 #[cfg(target_os = "linux")]
                 {
                     let id = id_for(face_idx);
                     match ndn_face::l2::MulticastEtherFace::new(id, interface) {
                         Ok(face) => {
+                            let face = if *ad_hoc { face.ad_hoc() } else { face };
                             let c = cancel.child_token();
                             engine.add_face_with_persistency(
                                 face,
                                 c,
                                 ndn_config::boot::CONFIGURED_FACE_PERSISTENCY,
                             );
-                            tracing::info!(target: "face.eth", iface=%interface, face=%id, "multicast ethernet face opened");
+                            tracing::info!(target: "face.eth", iface=%interface, face=%id, ad_hoc=%ad_hoc, "multicast ethernet face opened");
                         }
                         Err(e) => {
                             tracing::error!(target: "face.eth", iface=%interface, error=%e, "failed to open multicast ethernet face");
@@ -380,7 +381,7 @@ async fn run_face_setup_inner(
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    let _ = interface;
+                    let _ = (interface, ad_hoc);
                     tracing::warn!(target: "face.eth", "ether-multicast face only supported on Linux");
                 }
             }
@@ -564,6 +565,11 @@ async fn run_face_setup_inner(
         let id = *pre_id;
         match ndn_face::l2::MulticastEtherFace::new(id, iface_name) {
             Ok(face) => {
+                let face = if fwd_config.face_system.ether.ad_hoc {
+                    face.ad_hoc()
+                } else {
+                    face
+                };
                 let c = cancel.child_token();
                 engine.add_face_with_persistency(
                     face,
@@ -613,6 +619,7 @@ async fn run_face_setup_inner(
         udp_whitelist: fwd_config.face_system.udp.whitelist.clone(),
         udp_blacklist: fwd_config.face_system.udp.blacklist.clone(),
         ether_auto: fwd_config.face_system.ether.auto_multicast,
+        ether_ad_hoc: fwd_config.face_system.ether.ad_hoc,
         ether_whitelist: fwd_config.face_system.ether.whitelist.clone(),
         ether_blacklist: fwd_config.face_system.ether.blacklist.clone(),
         watch_interfaces: fwd_config.face_system.watch_interfaces,
