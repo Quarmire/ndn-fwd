@@ -863,10 +863,12 @@ async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
             };
             let heap = heap_of(&h.node, &space).await?;
             let reply = line.reply.clone();
-            let serving = heap.serve(line.prefix.clone(), move |_query: Query| {
-                let reply = reply.clone();
-                async move { reply }
-            })?;
+            let serving = heap
+                .serve(line.prefix.clone(), move |_query: Query| {
+                    let reply = reply.clone();
+                    async move { reply }
+                })
+                .await?;
             let (listed, served, for_ms) = (space.to_string(), line.prefix.to_string(), line.stay);
             tokio::spawn(async move {
                 match for_ms {
