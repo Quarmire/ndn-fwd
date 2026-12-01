@@ -515,9 +515,10 @@ impl Model {
             .filter(|l| l.namespace == namespace)
             .flat_map(|l| l.certificates.iter())
             .collect();
+        let revoked = |m: &IssuedEntry| matches!(m.state, ndn_cert::DeviceState::Revoked { .. });
         members.sort_by(|a, b| {
-            a.revoked
-                .cmp(&b.revoked)
+            revoked(a)
+                .cmp(&revoked(b))
                 .then_with(|| a.identity.cmp(&b.identity))
         });
         members

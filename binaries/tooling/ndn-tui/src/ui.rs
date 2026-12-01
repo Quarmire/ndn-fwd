@@ -674,13 +674,14 @@ fn draw_prefix(f: &mut Frame, app: &App, ns: &str, area: Rect) {
                     .map(|m| {
                         let name = m.device.clone().unwrap_or_else(|| m.identity.clone());
                         let role = m.role.as_deref().map(words::role).unwrap_or_default();
+                        let revoked = matches!(m.state, ndn_cert::DeviceState::Revoked { .. });
                         let mut spans = vec![
                             Span::styled(
                                 format!("{name:<16}"),
-                                if m.revoked { dim() } else { bold() },
+                                if revoked { dim() } else { bold() },
                             ),
                             Span::raw(format!(" {role:<17}")),
-                            if m.revoked {
+                            if revoked {
                                 Span::styled(" removed", Style::new().fg(BAD))
                             } else {
                                 Span::raw(format!(" certified until {}", date(&m.valid_until)))

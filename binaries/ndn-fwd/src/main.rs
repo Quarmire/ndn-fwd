@@ -1265,11 +1265,7 @@ async fn main() -> Result<()> {
                 issuer.namespace.clone(),
                 events.trust_sink(),
             ));
-        ca_issued.push(ndn_cert::CaIssued::new(
-            Arc::clone(host.state()),
-            issuer.ca_prefix,
-            issuer.namespace,
-        ));
+        ca_issued.push(host.issued().clone());
         ca_states.push(Arc::clone(host.state()));
         ca_pairings.push(pairing::CaPairing {
             prefix: pairing_prefix,

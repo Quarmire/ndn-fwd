@@ -90,7 +90,15 @@ fn issued(device: &str, revoked: bool) -> IssuedEntry {
         device: Some(device.into()),
         valid_from: "20261001T000000Z".into(),
         valid_until: "20270101T000000Z".into(),
-        revoked,
+        state: if revoked {
+            ndn_cert::DeviceState::Revoked {
+                by: ndn_cert::RevokedBy::Ca,
+            }
+        } else {
+            ndn_cert::DeviceState::Valid {
+                until: 1_798_761_600_000,
+            }
+        },
     }
 }
 

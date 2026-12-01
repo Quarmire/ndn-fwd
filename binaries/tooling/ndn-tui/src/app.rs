@@ -1439,7 +1439,7 @@ impl App {
             }
             Key::Char('x') if self.section == Section::Members && powers.root => {
                 if let Some(member) = self.model.members_in(ns).get(self.selected)
-                    && !member.revoked
+                    && !matches!(member.state, ndn_cert::DeviceState::Revoked { .. })
                 {
                     self.modal = Some(Modal::Remove(RemoveForm::new(
                         ns.to_owned(),
