@@ -348,35 +348,48 @@ fn print_listings(listings: &[CaInviteListing]) {
 }
 
 fn print_entry(entry: &InviteEntry) {
+    for line in entry_lines(entry) {
+        println!("{line}");
+    }
+}
+
+/// What `list` shows of one invite.
+fn entry_lines(entry: &InviteEntry) -> Vec<String> {
     let info = &entry.info;
     let iso = ndn_cert::approval::iso_secs;
-    println!("id      = {}", entry.id);
-    println!("state   = {}", info.state.as_str());
+    let mut out = vec![
+        format!("id      = {}", entry.id),
+        format!("state   = {}", info.state.as_str()),
+    ];
     if let Some(role) = &info.role {
-        println!("role    = {role}");
+        out.push(format!("role    = {role}"));
     }
     if info.approval_only {
-        println!("kind    = approval-only");
+        out.push("kind    = approval-only".into());
+    }
+    if let Some(pairing) = &info.pairing {
+        out.push(format!("kind    = pairing code ({})", pairing.mode));
     }
     if let Some(scope) = &info.scope {
-        println!("scope   = {scope}");
+        out.push(format!("scope   = {scope}"));
     }
-    println!("created = {}", iso(info.created_secs));
+    out.push(format!("created = {}", iso(info.created_secs)));
     if !info.created_by.is_empty() {
-        println!("by      = {}", info.created_by);
+        out.push(format!("by      = {}", info.created_by));
     }
     if let Some(at) = info.expires_secs {
-        println!("expires = {}", iso(at));
+        out.push(format!("expires = {}", iso(at)));
     }
     if let Some(device) = &info.device {
-        println!("device  = {device}");
+        out.push(format!("device  = {device}"));
     }
     if let Some(at) = info.ended_secs {
-        println!("ended   = {}", iso(at));
+        out.push(format!("ended   = {}", iso(at)));
     }
     if let Some(name) = &info.redeemed_for {
-        println!("for     = {name}");
+        out.push(format!("for     = {name}"));
     }
+    out
 }
 
 fn render_qr(url: &str, format: QrFormat, file_stem: &str) -> Result<()> {
@@ -436,5 +449,39 @@ mod tests {
         let https = shown_link(&uri, Some("ndn.example.com")).unwrap();
         assert_eq!(invite_envelope(&https).unwrap(), invite);
         assert!(invite_envelope("ndn-trust://nonsense").is_err());
+    }
+
+    /// A pairing code's invite is told apart by its kind and mode, so a leaked code can be
+    /// found to withdraw; its hint token is never shown.
+    #[test]
+    fn a_pairing_code_is_listed_by_its_kind_never_its_hint() {
+        let entry = InviteEntry {
+            id: "member-1".into(),
+            info: ndn_cert::InviteInfo {
+                role: Some("member".into()),
+                scope: None,
+                created_secs: 0,
+                expires_secs: None,
+                device: None,
+                created_by: String::new(),
+                state: ndn_cert::InviteState::Outstanding,
+                ended_secs: None,
+                redeemed_for: None,
+                pairing: Some(ndn_cert::InvitePairing {
+                    hint: "ab".repeat(16),
+                    mode: "token-then-approval".into(),
+                }),
+                approval_only: false,
+            },
+        };
+        let lines = entry_lines(&entry);
+        assert!(
+            lines.contains(&"kind    = pairing code (token-then-approval)".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains(&"ab".repeat(16))),
+            "{lines:?}"
+        );
     }
 }
