@@ -78,7 +78,9 @@ pub(super) fn make_code(
         .kv("until_secs")
         .and_then(|u| u.parse().ok())
         .ok_or("no until_secs in `ndn-fwd pair`'s output")?;
-    cx.evidence(&format!("{node} made the code {code:?} (contact {contact}, until {until})"));
+    cx.evidence(&format!(
+        "{node} made the code {code:?} (contact {contact}, until {until})"
+    ));
     Ok(Made {
         code,
         contact,
@@ -107,18 +109,20 @@ pub(super) fn pair_refused(
         .ok_or_else(|| format!("no refused line: {} {}", out.stdout, out.stderr))?;
     let next = out.kv("next").unwrap_or_default();
     let reason = out.kv("reason").unwrap_or_default();
-    cx.evidence(&format!("{node}: refused = {refused}, next = {next}: {reason}"));
+    cx.evidence(&format!(
+        "{node}: refused = {refused}, next = {next}: {reason}"
+    ));
     Ok((refused, next, reason))
 }
 
 /// `ndn-fwd pair <code>` running on `node` until the person decides, its
 /// output in a log.
-struct Joining {
+pub(super) struct Joining {
     proc: Proc,
 }
 
 impl Joining {
-    fn start(cx: &mut Cx<'_>, node: &str, code: &str) -> StepResult<Self> {
+    pub(super) fn start(cx: &mut Cx<'_>, node: &str, code: &str) -> StepResult<Self> {
         let log = cx.w.dir.join(format!("{node}-pair.log"));
         let op = cx
             .tool("ndn-fwd")
@@ -147,7 +151,7 @@ impl Joining {
     }
 
     /// The six digits it shows, once it shows them.
-    fn digits(&mut self, within: Duration) -> StepResult<String> {
+    pub(super) fn digits(&mut self, within: Duration) -> StepResult<String> {
         let start = Instant::now();
         loop {
             if let Some(code) = self.kv("code") {
@@ -165,7 +169,7 @@ impl Joining {
     }
 
     /// Its exit, successful, within `within`.
-    fn finished(&mut self, within: Duration) -> StepResult<String> {
+    pub(super) fn finished(&mut self, within: Duration) -> StepResult<String> {
         let start = Instant::now();
         while self.proc.alive() {
             if start.elapsed() > within {
@@ -187,18 +191,23 @@ impl Joining {
 }
 
 /// The six digits as one word.
-fn digits_of(code: &str) -> String {
+pub(super) fn digits_of(code: &str) -> String {
     code.split_whitespace().collect()
 }
 
 /// Wait until the relay routes `/pg/CA` over its QUIC link from the laptop's box `public`.
 fn ca_routed(cx: &mut Cx<'_>, public: Ipv4Addr) -> StepResult<()> {
-    wait_for(cx, &format!("the relay routes {} to the laptop's link", n("/CA")), SHORT, |cx| {
-        let to_laptop = quic_faces_from(cx, "relay", public)?;
-        Ok(rib(cx, "relay", &n("/CA"))?
-            .iter()
-            .any(|(face, _)| to_laptop.contains(face)))
-    })
+    wait_for(
+        cx,
+        &format!("the relay routes {} to the laptop's link", n("/CA")),
+        SHORT,
+        |cx| {
+            let to_laptop = quic_faces_from(cx, "relay", public)?;
+            Ok(rib(cx, "relay", &n("/CA"))?
+                .iter()
+                .any(|(face, _)| to_laptop.contains(face)))
+        },
+    )
     .map(|_| ())
 }
 
@@ -210,17 +219,20 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         );
         return Ok(());
     }
-    sc.step("build NAT box 1 (port-restricted cone) for the laptop", |cx| {
-        let mut nat = Nat::new(cx.w.dir.join("nat"))?;
-        let k = nat.add_box(NatKind::Cone)?;
-        let b = nat.nat_box(k);
-        cx.evidence(&format!(
-            "box {k}: public {}, laptop {} on its LAN",
-            b.public, b.device_ip
-        ));
-        cx.w.nat = Some(nat);
-        Ok(())
-    })?;
+    sc.step(
+        "build NAT box 1 (port-restricted cone) for the laptop",
+        |cx| {
+            let mut nat = Nat::new(cx.w.dir.join("nat"))?;
+            let k = nat.add_box(NatKind::Cone)?;
+            let b = nat.nat_box(k);
+            cx.evidence(&format!(
+                "box {k}: public {}, laptop {} on its LAN",
+                b.public, b.device_ip
+            ));
+            cx.w.nat = Some(nat);
+            Ok(())
+        },
+    )?;
     let box_public: Ipv4Addr = sc.world.nat.as_ref().expect("NAT box").nat_box(BOX).public;
 
     let base = NodeCfg {
@@ -252,10 +264,17 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.world.add("tablet", 5, joiner);
 
     let relay_key = sc.step(
-        &format!("the relay: root device of {RELAY_NS}, an open community relay listening for QUIC links"),
+        &format!(
+            "the relay: root device of {RELAY_NS}, an open community relay listening for QUIC links"
+        ),
         |cx| {
-            let relay_root =
-                init_root(cx, "relay", RELAY_NS, "relay", crate::world::Enrolment::NewDefault)?;
+            let relay_root = init_root(
+                cx,
+                "relay",
+                RELAY_NS,
+                "relay",
+                crate::world::Enrolment::NewDefault,
+            )?;
             let relay = cx.w.node_mut("relay");
             relay.cfg.identity = Some(relay_root.identity.clone());
             relay.cfg.extra_toml = format!(
@@ -282,7 +301,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
              ([[ca.relay]]: the node device name it will hold, its link key and endpoint)"
         ),
         |cx| {
-            cx.w.node_mut("laptop").cfg.extra_toml = format!("[ca]\nprefix = \"{NS}\"\n\n{advertised}");
+            cx.w.node_mut("laptop").cfg.extra_toml =
+                format!("[ca]\nprefix = \"{NS}\"\n\n{advertised}");
             let (root, _) = init_root_with(
                 cx,
                 "laptop",
@@ -342,7 +362,9 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             cx.evidence(&format!("relay rib {}: {routes:?}", n("/CA")));
             for (node, prefix) in [("relay", NS)] {
                 if !rib(cx, node, prefix)?.is_empty() {
-                    return Err(format!("{node} routes {prefix} itself: no route was to be configured"));
+                    return Err(format!(
+                        "{node} routes {prefix} itself: no route was to be configured"
+                    ));
                 }
             }
             Ok(())
@@ -378,16 +400,27 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 .arg(cx.w.node("laptop").cfg_arg());
             cx.ok(approve, "approve the relay")?;
             let device = n("/node/relay");
-            wait_for(cx, &format!("the relay holds a {device} certificate"), SHORT, |cx| {
-                Ok(new_cert(cx, "relay", &before).is_ok_and(|c| c.starts_with(&format!("{device}/KEY/"))))
-            })?;
+            wait_for(
+                cx,
+                &format!("the relay holds a {device} certificate"),
+                SHORT,
+                |cx| {
+                    Ok(new_cert(cx, "relay", &before)
+                        .is_ok_and(|c| c.starts_with(&format!("{device}/KEY/"))))
+                },
+            )?;
             // Its trusted prefixes changed, so it links to the laptop again to show them: the CA
             // route returns with the new link.
             ca_routed(cx, box_public)?;
             let routes = rib(cx, "relay", &n("/CA"))?;
-            cx.evidence(&format!("relay rib {} after it linked again: {routes:?}", n("/CA")));
+            cx.evidence(&format!(
+                "relay rib {} after it linked again: {routes:?}",
+                n("/CA")
+            ));
             if !rib(cx, "relay", NS)?.is_empty() {
-                return Err(format!("the relay routes {NS} itself: no route was to be configured"));
+                return Err(format!(
+                    "the relay routes {NS} itself: no route was to be configured"
+                ));
             }
             Ok(())
         },
@@ -410,10 +443,13 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             Ok(made)
         },
     )?;
-    sc.step("start the phone and the tablet: empty PIBs, nothing held", |cx| {
-        cx.start("phone")?;
-        cx.start("tablet")
-    })?;
+    sc.step(
+        "start the phone and the tablet: empty PIBs, nothing held",
+        |cx| {
+            cx.start("phone")?;
+            cx.start("tablet")
+        },
+    )?;
 
     // pair_then_approve
     sc.step(
@@ -474,21 +510,21 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     )?;
 
     // expired_code
-    let short = sc.step("expired_code: the laptop makes a code for one minute", |cx| {
-        make_code(cx, "laptop", Some(1), Some("tablet"))
-    })?;
+    let short = sc.step(
+        "expired_code: the laptop makes a code for one minute",
+        |cx| make_code(cx, "laptop", Some(1), Some("tablet")),
+    )?;
     sc.step(
         "expired_code: once its signed expiry passed, the tablet is refused it with pair-expired",
         |cx| {
-            let wait = short
-                .until
-                .saturating_sub(crate::world::now_unix() as u64)
-                + 2;
+            let wait = short.until.saturating_sub(crate::world::now_unix() as u64) + 2;
             cx.note(&format!("waiting {wait}s past the code's expiry"));
             thread::sleep(Duration::from_secs(wait));
             let (refused, next, _) = pair_refused(cx, "tablet", &short.code)?;
             if refused != "pair-expired" || next != "get-invite" {
-                return Err(format!("expected pair-expired / get-invite, got {refused} / {next}"));
+                return Err(format!(
+                    "expected pair-expired / get-invite, got {refused} / {next}"
+                ));
             }
             let certs = cx.certs("tablet");
             if certs.iter().any(|c| c.starts_with(NS)) {

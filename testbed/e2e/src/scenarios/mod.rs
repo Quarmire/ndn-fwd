@@ -369,33 +369,57 @@ pub fn enroll_by_approval_at(
     root: &str,
     node: &str,
 ) -> StepResult<()> {
+    let cert = enroll_approved(cx, root_link, root, node, "node", node, false)?;
+    if !cert.starts_with(&format!("{ns}/node/{node}/KEY/")) {
+        return Err(format!(
+            "{node} was certified {cert}, not as {ns}/node/{node}"
+        ));
+    }
+    Ok(())
+}
+
+/// `ndn-fwd enroll <link> --role <role> --device <device> [--force]` on
+/// `node`, approved on `ca` (the node running the namespace's CA) by the
+/// code it shows; the new certificate's name, once `node` holds it.
+pub fn enroll_approved(
+    cx: &mut Cx<'_>,
+    link: &str,
+    ca: &str,
+    node: &str,
+    role: &str,
+    device: &str,
+    force: bool,
+) -> StepResult<String> {
     let before = cx.certs(node);
-    let op = cx
+    let mut op = cx
         .tool("ndn-fwd")
         .arg("enroll")
-        .arg(root_link)
-        .args(["--role", "node", "--device", node, "-c"])
+        .arg(link)
+        .args(["--role", role, "--device", device, "-c"])
         .arg(cx.w.node(node).cfg_arg());
-    let out = cx.ok(op, "enroll --role node")?;
+    if force {
+        op = op.arg("--force");
+    }
+    let out = cx.ok(op, &format!("enroll --role {role}"))?;
     let code = out.kv("code").ok_or("no code in the enroll output")?;
     let approve = cx
         .tool("ndn-fwd")
         .args(["approvals", "approve"])
         .args(code.split_whitespace())
         .arg("-c")
-        .arg(cx.w.node(root).cfg_arg());
+        .arg(cx.w.node(ca).cfg_arg());
     cx.ok(approve, "approve")?;
-    let device = format!("{ns}/node/{node}");
+    let identity = format!("/{role}/{device}/KEY/");
     let start = Instant::now();
     loop {
         if let Ok(cert) = new_cert(cx, node, &before)
-            && cert.starts_with(&format!("{device}/KEY/"))
+            && cert.contains(&identity)
         {
-            return Ok(());
+            return Ok(cert);
         }
         if start.elapsed() > SHORT {
             return Err(format!(
-                "{node} holds no {device} certificate {}s after the approval",
+                "{node} holds no {role}/{device} certificate {}s after the approval",
                 SHORT.as_secs()
             ));
         }

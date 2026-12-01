@@ -2,28 +2,50 @@
 //! running. A replacement recovers with a file kit and cuts the old root, its
 //! CA and every kit not kept out of the namespace.
 //!
-//! Topology: root (.1, the old root, then the attacker's) ← relay (.2,
-//! becomes the root device) ← phone (.3); witness (.4) links only to the old
-//! root, so the old root is the only source it can refresh from.
+//! Topology: root (.1, the old root, then the attacker's; listening for
+//! QUIC) ← relay (.2, becomes the root device) ← phone (.3); witness (.4)
+//! links only to the old root, so the old root is the only source it can
+//! refresh from; joiner (.5) links to the relay, with no route of the
+//! namespace.
+//!
+//! The namespace is made with the default policy (members confirmed by an
+//! admin's approval after an invite), so the root device can make pairing
+//! codes. A code it made before the recovery carries its own address (no
+//! relay is advertised); used after the recovery, it reaches the
+//! still-running old root, which never fetched the recovered version, and
+//! the joiner enrols there on the old root's approval: the residual of
+//! pairing.md §9. The new root's namespace refuses what that certificate
+//! signs (the recovered version revokes the old CA).
 
 use std::time::Duration;
 
 use crate::run::snapshot;
 use crate::scenarios::*;
 use crate::step::{Abort, Scenario};
-use crate::world::{CaCfg, NodeCfg};
+use crate::world::{CaCfg, NodeCfg, QUIC_PORT};
 
 const NS: &str = "/rc";
 
 pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let n = |s: &str| format!("{NS}{s}");
-    sc.world.add("root", 1, NodeCfg::default());
+    sc.world.add(
+        "root",
+        1,
+        NodeCfg {
+            quic_listen: true,
+            ..Default::default()
+        },
+    );
     sc.world.add(
         "relay",
         2,
         NodeCfg {
-            links: vec![link("root", 1), link("phone", 3)],
-            routes: vec![route(NS, "root"), route(n("/member/phone"), "phone")],
+            links: vec![link("root", 1), link("phone", 3), link("joiner", 5)],
+            routes: vec![
+                route(NS, "root"),
+                route(n("/member/phone"), "phone"),
+                route(n("/member/tablet"), "joiner"),
+            ],
             refresh_secs: 1,
             ..Default::default()
         },
@@ -48,9 +70,19 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             ..Default::default()
         },
     );
+    sc.world.add(
+        "joiner",
+        5,
+        NodeCfg {
+            links: vec![link("relay", 2)],
+            refresh_secs: 0,
+            quic_dial_only: true,
+            ..Default::default()
+        },
+    );
 
     let root = sc.step("init the root device", |cx| {
-        init_root(cx, "root", NS, "desk", crate::world::Enrolment::ByInvite)
+        init_root(cx, "root", NS, "desk", crate::world::Enrolment::NewDefault)
     })?;
     sc.step(
         "start the root device (CA) and the relay; relay adopts by fingerprint link",
@@ -76,10 +108,21 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let invites = sc.step("make a member invite at the running CA", |cx| {
         mint(cx, "root", NS, &root.fp, 1, Some("2h"))
     })?;
-    let old_cert = sc.step("phone enrolls with the invite through the relay", |cx| {
-        cx.start("phone")?;
-        enroll(cx, "phone", &invites[0], "phone", false, None)
-    })?;
+    let old_cert = sc.step(
+        "phone enrolls with the invite through the relay; the root approves it",
+        |cx| {
+            cx.start("phone")?;
+            enroll_approved(
+                cx,
+                &invites[0].link,
+                "root",
+                "phone",
+                "member",
+                "phone",
+                false,
+            )
+        },
+    )?;
     let doc1 = content(10_000, 21);
     sc.step("phone publishes; the relay validates it", |cx| {
         cx.publish("phone", &n("/member/phone/doc1"), &doc1, None, None)?;
@@ -113,6 +156,24 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         |cx| {
             cx.wait_version("relay", NS, 3, SHORT)?;
             cx.wait_version("phone", NS, 3, SHORT).map(|_| ())
+        },
+    )?;
+    let old_code = sc.step(
+        "the root makes a pairing code: no relay is advertised, so its contact is the root's \
+         own QUIC address and it warns pair-lan-only",
+        |cx| {
+            let made = super::pairing::make_code(cx, "root", Some(60), Some("tablet"))?;
+            let own = format!("{}:{QUIC_PORT}", addr(1));
+            if made.contact != own {
+                return Err(format!(
+                    "the code's contact is {}, not the root's {own}",
+                    made.contact
+                ));
+            }
+            if !made.warnings.iter().any(|w| w.starts_with("pair-lan-only")) {
+                return Err(format!("no pair-lan-only warning: {:?}", made.warnings));
+            }
+            Ok(made.code)
         },
     )?;
 
@@ -185,14 +246,63 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             cx.fetch_refused("relay", &n("/member/phone/doc2"), "revoked")
         },
     )?;
-    sc.step("phone enrolls again with the new invite (--force)", |cx| {
-        let c = enroll(cx, "phone", &new_invites[0], "phone", true, None)?;
-        let key = |c: &str| c.split("/NDNCERT/").next().unwrap_or("").to_owned();
-        if key(&c) == key(&old_cert) {
-            return Err(format!("re-enrollment certified the old key: {c}"));
-        }
-        Ok(())
-    })?;
+    sc.step(
+        "the code made before the recovery reaches the still-running old root, which never \
+         fetched the recovered version: the joiner enrols there on the old root's approval and \
+         holds the old root's v3 (the residual of pairing.md §9)",
+        |cx| {
+            cx.concept("pairing code made before a recovery");
+            cx.start("joiner")?;
+            let before = cx.certs("joiner");
+            let mut joining = super::pairing::Joining::start(cx, "joiner", &old_code)?;
+            let shown = joining.digits(Duration::from_secs(90))?;
+            let approve = cx
+                .tool("ndn-fwd")
+                .args(["approvals", "approve"])
+                .arg(super::pairing::digits_of(&shown))
+                .arg("-c")
+                .arg(cx.w.node("root").cfg_arg());
+            cx.ok(approve, "the old root approves")?;
+            joining.finished(Duration::from_secs(60))?;
+            let cert = new_cert(cx, "joiner", &before)?;
+            if !cert.starts_with(&n("/member/tablet/KEY/")) {
+                return Err(format!(
+                    "the joiner holds {cert}, not a {} certificate",
+                    n("/member/tablet")
+                ));
+            }
+            cx.evidence(&format!("joiner holds {cert}"));
+            cx.expect_version("joiner", NS, 3)
+        },
+    )?;
+    let doc_joiner = content(5_000, 24);
+    sc.step(
+        "the new root's namespace refuses that certificate: the joiner's Data is refused at the \
+         relay (the recovered version revokes the old CA that issued it)",
+        |cx| {
+            cx.publish("joiner", &n("/member/tablet/doc"), &doc_joiner, None, None)?;
+            cx.fetch_refused("relay", &n("/member/tablet/doc"), "revoked")
+        },
+    )?;
+    sc.step(
+        "phone enrolls again with the new invite (--force), approved at the new root",
+        |cx| {
+            let c = enroll_approved(
+                cx,
+                &new_invites[0].link,
+                "relay",
+                "phone",
+                "member",
+                "phone",
+                true,
+            )?;
+            let key = |c: &str| c.split("/NDNCERT/").next().unwrap_or("").to_owned();
+            if key(&c) == key(&old_cert) {
+                return Err(format!("re-enrollment certified the old key: {c}"));
+            }
+            Ok(())
+        },
+    )?;
     let doc3 = content(6_000, 23);
     sc.step(
         "Data under the new certificate validates at the relay",

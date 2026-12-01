@@ -1,21 +1,35 @@
 //! recovery-destroyed: the root device is lost for good; a replacement takes
 //! the namespace over with a recovery kit and nothing else.
 //!
-//! Topology: root (.1) ← relay (.2, becomes the root device) ← phone (.3)
-//! and fresh (.4, a device that joins after the recovery).
+//! Topology: root (.1, listening for QUIC) ← relay (.2, becomes the root
+//! device) ← phone (.3) and fresh (.4, a device that joins after the
+//! recovery).
+//!
+//! The namespace is made with the default policy (members confirmed by an
+//! admin's approval after an invite), so the root device can make pairing
+//! codes; a code made before the recovery carries the root's own address,
+//! no relay being advertised, and after the root is lost it is refused
+//! `pair-unreachable` (pairing.md §9).
 
 use std::fs;
 use std::time::Duration;
 
 use crate::scenarios::*;
 use crate::step::{Abort, Scenario};
-use crate::world::{CaCfg, NodeCfg, cert_issuers};
+use crate::world::{CaCfg, NodeCfg, QUIC_PORT, cert_issuers};
 
 const NS: &str = "/rd";
 
 pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let n = |s: &str| format!("{NS}{s}");
-    sc.world.add("root", 1, NodeCfg::default());
+    sc.world.add(
+        "root",
+        1,
+        NodeCfg {
+            quic_listen: true,
+            ..Default::default()
+        },
+    );
     sc.world.add(
         "relay",
         2,
@@ -47,12 +61,13 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             links: vec![link("relay", 2)],
             routes: vec![route(NS, "relay")],
             refresh_secs: 1,
+            quic_dial_only: true,
             ..Default::default()
         },
     );
 
     let root = sc.step("init the root device", |cx| {
-        init_root(cx, "root", NS, "desk", crate::world::Enrolment::ByInvite)
+        init_root(cx, "root", NS, "desk", crate::world::Enrolment::NewDefault)
     })?;
     sc.step(
         "start the root device (CA) and the relay; relay adopts by fingerprint link",
@@ -78,10 +93,21 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let invites = sc.step("make a member invite at the running CA", |cx| {
         mint(cx, "root", NS, &root.fp, 1, Some("2h"))
     })?;
-    let old_cert = sc.step("phone enrolls with the invite through the relay", |cx| {
-        cx.start("phone")?;
-        enroll(cx, "phone", &invites[0], "phone", false, None)
-    })?;
+    let old_cert = sc.step(
+        "phone enrolls with the invite through the relay; the root approves it",
+        |cx| {
+            cx.start("phone")?;
+            enroll_approved(
+                cx,
+                &invites[0].link,
+                "root",
+                "phone",
+                "member",
+                "phone",
+                false,
+            )
+        },
+    )?;
     let doc1 = content(12_000, 11);
     sc.step("phone publishes; the relay validates it", |cx| {
         cx.publish("phone", &n("/member/phone/doc1"), &doc1, None, None)?;
@@ -123,6 +149,24 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         |cx| {
             cx.wait_version("relay", NS, 3, SHORT)?;
             cx.wait_version("phone", NS, 3, SHORT).map(|_| ())
+        },
+    )?;
+    let old_code = sc.step(
+        "the root makes a pairing code: no relay is advertised, so its contact is the root's \
+         own QUIC address and it warns pair-lan-only",
+        |cx| {
+            let made = super::pairing::make_code(cx, "root", Some(60), Some("tablet"))?;
+            let own = format!("{}:{QUIC_PORT}", addr(1));
+            if made.contact != own {
+                return Err(format!(
+                    "the code's contact is {}, not the root's {own}",
+                    made.contact
+                ));
+            }
+            if !made.warnings.iter().any(|w| w.starts_with("pair-lan-only")) {
+                return Err(format!("no pair-lan-only warning: {:?}", made.warnings));
+            }
+            Ok(made.code)
         },
     )?;
     sc.step("both kits check out on the relay (nothing signed)", |cx| {
@@ -301,6 +345,22 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             Some(v) => Err(format!("fresh holds v{v} after a refused adopt")),
         }
     })?;
+    sc.step(
+        "the code made before the recovery is refused on the fresh device: its contact, the \
+         destroyed root, does not answer (pair-unreachable, retry-later); nothing is adopted",
+        |cx| {
+            let (refused, next, reason) = super::pairing::pair_refused(cx, "fresh", &old_code)?;
+            if refused != "pair-unreachable" || next != "retry-later" {
+                return Err(format!(
+                    "expected pair-unreachable / retry-later, got {refused} / {next}: {reason}"
+                ));
+            }
+            match cx.version("fresh", NS) {
+                None => Ok(()),
+                Some(v) => Err(format!("fresh holds v{v} after a refused pairing")),
+            }
+        },
+    )?;
     sc.step("the fresh device adopts with the new root's link", |cx| {
         let op = cx
             .tool("ndn-fwd")
@@ -313,9 +373,17 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     })?;
     let doc3 = content(4_000, 13);
     sc.step(
-        "the fresh device enrolls with a new invite; its Data validates",
+        "the fresh device enrolls with a new invite, approved at the new root; its Data validates",
         |cx| {
-            enroll(cx, "fresh", &new_invites[0], "tablet", false, None)?;
+            enroll_approved(
+                cx,
+                &new_invites[0].link,
+                "relay",
+                "fresh",
+                "member",
+                "tablet",
+                false,
+            )?;
             cx.publish("fresh", &n("/member/tablet/doc"), &doc3, None, None)?;
             cx.fetch_ok("relay", &n("/member/tablet/doc"), &doc3)
         },
