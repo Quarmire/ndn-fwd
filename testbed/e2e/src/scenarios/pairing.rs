@@ -380,7 +380,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
              approval), so it may carry {NS}'s enrollment links"
         ),
         |cx| {
-            let invite = mint(cx, "laptop", NS, &root.fp, 1, Some("1h"))?
+            let invite = mint_as(cx, "laptop", NS, &root.fp, "node", 1, Some("1h"))?
                 .pop()
                 .ok_or("ndn-fwd-tokens made no invite")?;
             let before = cx.certs("relay");

@@ -259,7 +259,7 @@ pub fn mint(
 }
 
 /// `ndn-fwd-tokens new` at the running CA of `ns` on `node` (its daemon
-/// makes and records them): invites for `role` (`member` or `guest`), each
+/// makes and records them): invites for `role` (`member`, `node` or `guest`), each
 /// link carrying `fp`.
 pub fn mint_as(
     cx: &mut Cx<'_>,
