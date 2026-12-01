@@ -18,7 +18,11 @@
 //! laptop (`ndn-fwd pair`) carries the relay as its first contact, with no
 //! `pair-lan-only` warning; the phone (`ndn-fwd pair <code>`) shows the same
 //! six digits the laptop's `ndn-fwd approvals list` shows, and once the
-//! person approves there it holds `/pg/member/phone`; the used code is
+//! person approves there it holds `/pg/member/phone`; the code is listed
+//! among the CA's invites (`ndn-fwd-tokens list`) `outstanding` while open
+//! and `redeemed` once used, never with its token, and the laptop's
+//! `ca/issued-list` then lists the phone's key `valid` until its signed
+//! NotAfter; the used code is
 //! refused on the tablet with `pair-used` and what to do (get a new code);
 //! a code made for one minute is refused with `pair-expired` once its
 //! signed expiry passed.
@@ -49,6 +53,8 @@ fn n(s: &str) -> String {
 /// A code `ndn-fwd pair` made: its text, id, signed expiry and warnings.
 pub(super) struct Made {
     pub(super) code: String,
+    /// Its id among the CA's invites (`ndn-fwd-tokens list`/`withdraw`).
+    pub(super) id: String,
     pub(super) contact: String,
     pub(super) until: u64,
     pub(super) warnings: Vec<String>,
@@ -78,11 +84,13 @@ pub(super) fn make_code(
         .kv("until_secs")
         .and_then(|u| u.parse().ok())
         .ok_or("no until_secs in `ndn-fwd pair`'s output")?;
+    let id = out.kv("id").ok_or("no id in `ndn-fwd pair`'s output")?;
     cx.evidence(&format!(
-        "{node} made the code {code:?} (contact {contact}, until {until})"
+        "{node} made the code {code:?} (id {id}, contact {contact}, until {until})"
     ));
     Ok(Made {
         code,
+        id,
         contact,
         until,
         warnings: out.kv_all("warning"),
@@ -444,6 +452,10 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     sc.step(
+        "the laptop lists the code open: `ndn-fwd-tokens list` shows its id outstanding, no token",
+        |cx| wait_invite_state(cx, "laptop", &made.id, "outstanding", SHORT),
+    )?;
+    sc.step(
         "start the phone and the tablet: empty PIBs, nothing held",
         |cx| {
             cx.start("phone")?;
@@ -493,6 +505,23 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 return Err(format!("`ndn-fwd pair` did not say the phone enrolled: {out}"));
             }
             cx.evidence(&format!("phone holds {cert}"));
+            Ok(())
+        },
+    )?;
+    sc.step(
+        "the laptop lists the code used (redeemed) and its ca/issued-list lists the phone's key \
+         valid until its signed NotAfter",
+        |cx| {
+            cx.concept("devices list");
+            wait_invite_state(cx, "laptop", &made.id, "redeemed", SHORT)?;
+            let (key, state) =
+                wait_issued_state(cx, "laptop", NS, &n("/member/phone"), "valid", SHORT)?;
+            let until = state["until"].as_u64().unwrap_or(0);
+            if until <= crate::world::now_unix() as u64 * 1000 {
+                return Err(format!(
+                    "{key} is listed valid until {until}, already past: {state}"
+                ));
+            }
             Ok(())
         },
     )?;

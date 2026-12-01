@@ -17,6 +17,7 @@ mod channels;
 mod compromised;
 mod data_host;
 mod destroyed;
+mod device_ending;
 mod direct_paths;
 mod dv;
 mod folder;
@@ -48,6 +49,7 @@ pub const ALL: &[&str] = &[
     "direct-paths",
     "phone-links",
     "pairing",
+    "device-ending",
     "relays",
     "on-demand",
     "membership",
@@ -73,6 +75,7 @@ pub fn run(name: &str, sc: &mut Scenario) -> Result<(), Abort> {
         "recovery-compromised" => compromised::run(sc),
         "negatives" => negatives::run(sc),
         "approval" => approval::run(sc),
+        "device-ending" => device_ending::run(sc),
         "quic-links" => quic_links::run(sc),
         "direct-paths" => direct_paths::run(sc),
         "phone-links" => phone_links::run(sc),
@@ -318,6 +321,117 @@ pub fn mint_as(
         .zip(links)
         .map(|(id, link)| Invite { id, link })
         .collect())
+}
+
+/// `ndn-fwd-tokens list` at the running CA on `node`: each invite's id and
+/// state (`outstanding`, `redeemed`, `withdrawn`, `expired`), pairing codes
+/// among them. The listing carries no token (a line `token` fails the step).
+pub fn invite_states(cx: &mut Cx<'_>, node: &str) -> StepResult<Vec<(String, String)>> {
+    let op = cx
+        .tool("ndn-fwd-tokens")
+        .arg("-c")
+        .arg(cx.w.node(node).cfg_arg())
+        .arg("list");
+    let out = cx.ok(op, "list invites")?;
+    if !out.kv_all("token").is_empty() || !out.kv_all("invite").is_empty() {
+        return Err(format!(
+            "`ndn-fwd-tokens list` shows a token or link: {}",
+            out.stdout
+        ));
+    }
+    let ids = out.kv_all("id");
+    let states = out.kv_all("state");
+    if ids.len() != states.len() {
+        return Err(format!("an invite without its state: {}", out.stdout));
+    }
+    Ok(ids.into_iter().zip(states).collect())
+}
+
+/// The state the CA on `node` lists the invite `id` in, waiting up to
+/// `within` for it to read `want`.
+pub fn wait_invite_state(
+    cx: &mut Cx<'_>,
+    node: &str,
+    id: &str,
+    want: &str,
+    within: Duration,
+) -> StepResult<()> {
+    wait_for(
+        cx,
+        &format!("{node} lists the invite {id} {want}"),
+        within,
+        |cx| {
+            let listed = invite_states(cx, node)?;
+            match listed.iter().find(|(i, _)| i == id) {
+                Some((_, state)) => Ok(state == want),
+                None => Err(format!("{node} does not list the invite {id}: {listed:?}")),
+            }
+        },
+    )?;
+    cx.evidence(&format!("{node} lists the invite {id} {want}"));
+    Ok(())
+}
+
+/// `ca/issued-list` of the CA of `ns` on `node`, over its management socket
+/// (the verb the TUI's Members section reads): each key and its `state`
+/// object (`{"state": "valid", "until": …}`, …), in the listing's order.
+pub fn issued_states(
+    cx: &mut Cx<'_>,
+    node: &str,
+    ns: &str,
+) -> StepResult<Vec<(String, serde_json::Value)>> {
+    let sock = cx.w.node(node).sock().display().to_string();
+    let ca: ndn_packet::Name = ns.parse().map_err(|e| format!("{ns}: {e:?}"))?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let listings = rt.block_on(async move {
+        let client = ndn_ipc::MgmtClient::connect(&sock)
+            .await
+            .map_err(|e| e.to_string())?;
+        client
+            .ca_issued_list(Some(&ca))
+            .await
+            .map_err(|e| format!("ca/issued-list refused: {e}"))
+    })?;
+    let mut out = Vec::new();
+    for listing in listings {
+        for entry in listing.certificates {
+            let state = serde_json::to_value(&entry.state).map_err(|e| e.to_string())?;
+            out.push((entry.key, state));
+        }
+    }
+    Ok(out)
+}
+
+/// Wait up to `within` until the CA of `ns` on `node` lists a key under
+/// `identity` (`<ns>/<role>/<device>`) in the state `want`; that key and its
+/// state object.
+pub fn wait_issued_state(
+    cx: &mut Cx<'_>,
+    node: &str,
+    ns: &str,
+    identity: &str,
+    want: &str,
+    within: Duration,
+) -> StepResult<(String, serde_json::Value)> {
+    let prefix = format!("{identity}/KEY/");
+    let mut found = None;
+    wait_for(
+        cx,
+        &format!("{node} lists {identity} {want}"),
+        within,
+        |cx| {
+            found = issued_states(cx, node, ns)?
+                .into_iter()
+                .find(|(key, state)| key.starts_with(&prefix) && state["state"] == want);
+            Ok(found.is_some())
+        },
+    )?;
+    let (key, state) = found.ok_or("unreachable: the wait ended without a match")?;
+    cx.evidence(&format!("{node} lists {key}: {state}"));
+    Ok((key, state))
 }
 
 /// `ndn-fwd enroll <invite> --device <device>` on `node`; the new

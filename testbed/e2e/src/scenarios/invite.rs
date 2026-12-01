@@ -31,7 +31,10 @@
 //! writer, and /ia; each daemon now holds the other's trust context and
 //! routes the other's namespace over the relay link, with no route, peer
 //! or relay in any config; bob writes into the space and alice reads it;
-//! alice writes and bob reads it.
+//! alice writes and bob reads it. Alice's host lists the offer (`offers`)
+//! `open` with its signed until and tries left before the join and `used`
+//! by bob's key after it, never with the code; bob's `joining` is empty
+//! once his device is admitted and listed.
 //!
 //! Then the short code. Alice creates a second space `/ia/32=data/trip2`
 //! and offers it: the offer carries a `short` code, one line of at most
@@ -123,7 +126,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
 
-    let link = sc.step(
+    let (link, offer) = sc.step(
         "alice offers the space: writer, for an hour, three wrong tries; she gets a code (a \
          link of one QR and the same as words)",
         |cx| {
@@ -151,7 +154,25 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 "alice's offer {offer}: link {} characters, words {words:?}",
                 link.len()
             ));
-            Ok(link)
+            Ok((link, offer.to_owned()))
+        },
+    )?;
+
+    sc.step(
+        "alice's host lists the offer open (`offers`): its signed until, three tries left, no \
+         code, link or words",
+        |cx| {
+            cx.concept("offers listing");
+            let listed = alice.ok(cx, "offers")?;
+            let entry = offer_entry(&listed, &offer)?;
+            if entry["state"] != "open" || entry["tries_left"] != 3 || !entry["until"].is_u64() {
+                return Err(format!(
+                    "alice's offer is not listed open with three tries: {entry}"
+                ));
+            }
+            no_code_in(&listed)?;
+            cx.evidence(&format!("alice lists {entry}"));
+            Ok(())
         },
     )?;
 
@@ -222,6 +243,35 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     )?;
 
     sc.step(
+        "alice's host lists the offer used by bob's key; bob's host lists no join pending \
+         (`joining`) once the space lists him",
+        |cx| {
+            cx.concept("joins pending");
+            let mut entry = Value::Null;
+            wait_for(cx, "alice lists her offer used", SHORT, |cx| {
+                let listed = alice.ok(cx, "offers")?;
+                no_code_in(&listed)?;
+                entry = offer_entry(&listed, &offer)?;
+                Ok(entry["state"] == "used")
+            })?;
+            let by = entry["by"].as_str().unwrap_or_default();
+            if !name(by)?.has_prefix(&name(NAMESPACES.b)?) {
+                return Err(format!(
+                    "alice's offer is used by {by}, not a key of /ib: {entry}"
+                ));
+            }
+            cx.evidence(&format!("alice lists {entry}"));
+            let mut pending = Value::Null;
+            wait_for(cx, "bob lists no join pending", CONVERGE, |cx| {
+                pending = bob.ok(cx, "joining")?;
+                Ok(pending["joining"].as_array().is_some_and(Vec::is_empty))
+            })?;
+            cx.evidence(&format!("bob's joining: {pending}"));
+            Ok(())
+        },
+    )?;
+
+    sc.step(
         "bob writes into the space: notes \"hotel booked\", over alice's first; alice reads it",
         |cx| {
             wait_for(cx, "bob holds alice's first notes", CONVERGE, |cx| {
@@ -252,6 +302,39 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     short_code(sc, &mut alice, &mut bob, &alice_root.identity)
+}
+
+/// The entry of `offers`'s answer for the offer named `offer`.
+fn offer_entry(listed: &Value, offer: &str) -> StepResult<Value> {
+    let want = name(offer)?;
+    for entry in listed["offers"].as_array().into_iter().flatten() {
+        if name(entry["offer"].as_str().unwrap_or_default())? == want {
+            return Ok(entry.clone());
+        }
+    }
+    Err(format!(
+        "the host does not list the offer {offer}: {listed}"
+    ))
+}
+
+/// `offers`'s answer carries no code, link or words, at any depth.
+fn no_code_in(listed: &Value) -> StepResult<()> {
+    fn secret(v: &Value) -> Option<&str> {
+        match v {
+            Value::Object(map) => map.iter().find_map(|(k, v)| {
+                matches!(k.as_str(), "code" | "link" | "words" | "short" | "secret")
+                    .then_some(k.as_str())
+                    .or_else(|| secret(v))
+            }),
+            Value::Array(items) => items.iter().find_map(secret),
+            Value::String(s) if s.starts_with("ndn-trust://") => Some("a link"),
+            _ => None,
+        }
+    }
+    match secret(listed) {
+        Some(field) => Err(format!("the offers listing carries {field}: {listed}")),
+        None => Ok(()),
+    }
 }
 
 /// The same exchange by the short code: alice offers a second space, the

@@ -36,6 +36,11 @@ fn n(s: &str) -> String {
     format!("{NS}{s}")
 }
 
+/// The Members section lists `m` revoked (its `state`).
+fn revoked(m: &ndn_cert::IssuedEntry) -> bool {
+    matches!(m.state, ndn_cert::DeviceState::Revoked { .. })
+}
+
 fn name(s: &str) -> Name {
     s.parse().expect("a name")
 }
@@ -250,7 +255,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 app.model
                     .members_in(NS)
                     .iter()
-                    .any(|m| m.identity == n("/member/phone") && !m.revoked)
+                    .any(|m| m.identity == n("/member/phone") && !revoked(m))
                     && app
                         .model
                         .invites_in(NS)
@@ -355,7 +360,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                         app.model
                             .members_in(NS)
                             .iter()
-                            .any(|m| m.identity == n("/admin/laptop") && !m.revoked)
+                            .any(|m| m.identity == n("/admin/laptop") && !revoked(m))
                     })
                     .await;
                 if listed {
@@ -481,7 +486,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                         app.model
                             .members_in(NS)
                             .iter()
-                            .any(|m| m.identity == n("/member/phone") && m.revoked)
+                            .any(|m| m.identity == n("/member/phone") && revoked(m))
                             && app.model.membership(NS).is_some_and(|m| m.version == v0 + 1)
                     })
                     .await;

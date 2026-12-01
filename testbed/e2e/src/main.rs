@@ -49,7 +49,7 @@ OPTIONS:
 
 SCENARIOS: lifecycle, lifecycle-push, recovery-destroyed,
            recovery-compromised, negatives, approval, quic-links,
-           direct-paths, phone-links, relays, on-demand, membership,
+           direct-paths, phone-links, pairing, device-ending, relays, on-demand, membership,
            multi-prefix, tui, dv, notes, shared, stolen, folder, invite,
            self-certifying, follower, address-change, channels
 ";
