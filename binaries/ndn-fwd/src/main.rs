@@ -745,15 +745,16 @@ async fn main() -> Result<()> {
     let mgmt_validator = load_mgmt_validator(&fwd_config.security.mgmt)?;
     let mut localhop_validator = load_localhop_validator(&fwd_config.security.mgmt)?;
 
-    // Prepare each CA's in-process face and signing identity (from the PIB,
-    // or a throwaway key with `ephemeral = true`) before build so the faces
-    // can be attached, and splice its trust anchor into the localhop
-    // validator so certs it issues authorise localhop commands. The
-    // configured PIB even when the node identity fell back to an ephemeral
-    // key: each CA identity is its own key in that PIB.
-    let ca_artifacts = ca::prepare_all(&fwd_config.ca, &pib_root(&fwd_config)).await?;
-    for (_, spawn) in &ca_artifacts {
-        localhop_validator = Some(ca::install_localhop_anchor(spawn, localhop_validator)?);
+    // Prepare each CA (its signing identity from the PIB, or a throwaway key
+    // with `ephemeral = true`; its store; its policy against the
+    // namespace's trust context) before build, so a CA that refuses keeps
+    // the daemon from starting, and splice its trust anchor into the
+    // localhop validator so certs it issues authorise localhop commands.
+    // The configured PIB even when the node identity fell back to an
+    // ephemeral key: each CA identity is its own key in that PIB.
+    let prepared_cas = ca::prepare_all(&fwd_config.ca, &pib_root(&fwd_config)).await?;
+    for prepared in &prepared_cas {
+        localhop_validator = Some(ca::install_localhop_anchor(prepared, localhop_validator)?);
     }
     // Publish the stored trust contexts by name (RDR) so a device holding only
     // an anchor fingerprint can fetch one; its face is attached before build.
@@ -823,13 +824,6 @@ async fn main() -> Result<()> {
         builder = builder.with_rate_limit_hook(rate_limit_hook.clone());
     }
 
-    let mut ca_spawns = Vec::with_capacity(ca_artifacts.len());
-    for (faces, spawn) in ca_artifacts {
-        for face in faces {
-            builder = builder.face(face);
-        }
-        ca_spawns.push(spawn);
-    }
     let context_publisher = match context_publication {
         Some((face, publisher)) => {
             builder = builder.face(face);
@@ -1216,52 +1210,44 @@ async fn main() -> Result<()> {
     // (`TrustAdmin::keep`).
     let mut ca_approvals = Vec::new();
     let mut ca_states = Vec::new();
-    let mut ca_statuses = Vec::new();
     // Each CA's invites, for the mgmt `ca/invite-*` verbs, and its state,
     // whose issued certificates `ca/issued-list` lists.
     let mut ca_invites = Vec::new();
     let mut ca_issued = Vec::new();
-    for spawn in ca_spawns {
+    let mut ca_hosts = Vec::with_capacity(prepared_cas.len());
+    for prepared in prepared_cas {
         // Told of every request opened or decided from its first one.
-        if let Some(approvals) = &spawn.approvals {
+        if let Some(approvals) = prepared.approvals() {
             approvals.set_observer(mgmt_ndn::events::approval_observer(events.trust_sink()));
         }
         // And of every invite made, withdrawn or redeemed.
-        spawn
-            .invites
+        prepared
+            .invites()
             .tokens()
             .set_observer(mgmt_ndn::events::invite_observer(
-                spawn.prefix.to_string(),
+                prepared.prefix().to_string(),
                 events.trust_sink(),
             ));
-        ca_invites.push(spawn.invites.clone());
-        // `/<prefix>` covers `/<prefix>/CA/*` and cert-fetch for the
-        // certs issued under it; more-specific registrations still win LPM.
-        engine.fib().add_nexthop(&spawn.prefix, spawn.face_id, 0);
-        tracing::info!(
-            target: "ca",
-            prefix = %spawn.prefix,
-            face = spawn.face_id.0,
-            "CA FIB entry installed"
-        );
-        let issuer = spawn.invites.issuer().clone();
-        let running = ca::spawn(spawn, &engine)?;
-        ca_approvals.extend(running.approvals);
+        ca_invites.push(prepared.invites().clone());
+        let issuer = prepared.invites().issuer().clone();
+        let host = prepared
+            .start(&engine, cancel.child_token())
+            .map_err(|r| ca::refused(&r))?;
+        ca_approvals.extend(host.approvals().cloned());
         // And of every certificate it issues (by invite, approval, renewal).
-        running
-            .state
+        host.state()
             .set_issued_observer(mgmt_ndn::events::issued_observer(
                 issuer.ca_prefix.to_string(),
                 issuer.namespace.clone(),
                 events.trust_sink(),
             ));
         ca_issued.push(ndn_cert::CaIssued::new(
-            Arc::clone(&running.state),
+            Arc::clone(host.state()),
             issuer.ca_prefix,
             issuer.namespace,
         ));
-        ca_states.push(running.state);
-        ca_statuses.extend(running.status);
+        ca_states.push(Arc::clone(host.state()));
+        ca_hosts.push(host);
     }
     // Revocation of an issued certificate is judged also against the trust
     // contexts this node holds.
@@ -1639,9 +1625,9 @@ async fn main() -> Result<()> {
     tracing::info!(target: "engine", "shutting down");
     // Each CA answers the status Interests it holds while the faces still
     // forward, so devices waiting on a request ask the restarted CA instead
-    // of waiting out their Interests.
-    for status in &ca_statuses {
-        status.release_held(std::time::Duration::from_secs(1)).await;
+    // of waiting out their Interests, and stops.
+    for host in ca_hosts {
+        host.stop().await;
     }
     // Tell linked devices this one is going (they dial again when it is
     // back) while the endpoints still run.

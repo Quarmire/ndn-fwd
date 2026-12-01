@@ -1161,6 +1161,40 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
         "namespace-policy-refused" => {
             format!("those trusted prefix rules are refused{}", w.error())
         }
+        "ca-prefix-ends-in-ca" => format!(
+            "the certificate authority's prefix{} ends in /CA, which it adds itself: use {}",
+            w.paren("prefix"),
+            w.or("parent", "the prefix without /CA")
+        ),
+        "ca-lifetime-zero" => "a lifetime of 0 would make what the certificate authority \
+                               issues expire at once: give it a lifetime above 0"
+            .to_owned(),
+        "ca-identity-missing" => format!(
+            "the certificate authority's key{} is not on this device{}",
+            w.paren("identity"),
+            w.because("error")
+        ),
+        "ca-identity-invalid" => format!(
+            "the certificate authority's certificate{} cannot sign for it{}",
+            w.paren("identity"),
+            w.wrap("why", ": ", "")
+        ),
+        "ca-store-unreadable" => format!(
+            "the certificate authority's saved state cannot be read{}",
+            w.error()
+        ),
+        "ca-policy-disagrees" => format!(
+            "the certificate authority's settings disagree with the rules of {ns}{}",
+            w.paren("advertised")
+        ),
+        "ca-config-invalid" => format!(
+            "a certificate authority setting cannot be used{}",
+            w.error()
+        ),
+        "ca-needs-trust-contexts" => "approving devices needs this device's trusted prefixes, \
+                                      but none are loaded"
+            .to_owned(),
+        "ca-not-started" => format!("the certificate authority did not start{}", w.error()),
         "revoke-outside-namespace" => format!(
             "{} is outside every trusted prefix this device is the main device of",
             w.named("name", "the name")

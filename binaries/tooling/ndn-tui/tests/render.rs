@@ -73,6 +73,7 @@ fn invite_entry(id: &str, state: InviteState) -> InviteEntry {
             state,
             ended_secs: None,
             redeemed_for: None,
+            pairing: None,
         },
     }
 }

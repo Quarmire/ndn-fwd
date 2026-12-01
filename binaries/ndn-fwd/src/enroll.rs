@@ -140,7 +140,10 @@ pub(crate) mod tests {
             cert_validity_days: ndn_config::CertValidityDays::uniform(200),
             ..CaTomlConfig::default()
         };
-        let (faces, ca) = crate::ca::prepare(&cfg, 0, root_dev).await.unwrap();
+        let ca = crate::ca::prepare_all(std::slice::from_ref(&cfg), root_dev)
+            .await
+            .unwrap()
+            .remove(0);
         // Each label names an invite of its role, made as `ca/invite-create`
         // makes it.
         let invites = tokens
@@ -151,26 +154,24 @@ pub(crate) mod tests {
                     role: role.into(),
                     ..Default::default()
                 };
-                let made = ca.invites.create(&request, "uid 1000 (alice)").unwrap();
+                let made = ca.invites().create(&request, "uid 1000 (alice)").unwrap();
                 (label.to_string(), made.token)
             })
             .collect();
         let (context_face, publisher) = crate::context_publisher::prepare(root_dev);
         let security = Arc::new(SecurityManager::new());
-        let mut builder = EngineBuilder::new(EngineConfig::default())
+        let builder = EngineBuilder::new(EngineConfig::default())
             .security_profile(ndn_security::SecurityProfile::Disabled)
             .security(Arc::clone(&security))
             .face(context_face);
-        for face in faces {
-            builder = builder.face(face);
-        }
         let (engine, shutdown) = builder.build().await.unwrap();
-        engine.fib().add_nexthop(&ca.prefix, ca.face_id, 0);
-        let running = crate::ca::spawn(ca, &engine).unwrap();
+        let host = ca
+            .start(&engine, tokio_util::sync::CancellationToken::new())
+            .unwrap();
         let (ca, approvals) = (
-            running.state,
-            running
-                .approvals
+            Arc::clone(host.state()),
+            host.approvals()
+                .cloned()
                 .expect("a namespace CA offers device-approval"),
         );
         let root_contexts = publisher.spawn(&engine);
@@ -812,28 +813,25 @@ pub(crate) mod tests {
             })
             .collect();
         let prepared = crate::ca::prepare_all(&cas, root_dev.path()).await.unwrap();
-        let mut builder = EngineBuilder::new(EngineConfig::default())
+        let (engine, shutdown) = EngineBuilder::new(EngineConfig::default())
             .security_profile(ndn_security::SecurityProfile::Disabled)
-            .security(Arc::clone(&security));
-        let mut spawns = Vec::new();
-        for (faces, spawn) in prepared {
-            for face in faces {
-                builder = builder.face(face);
-            }
-            spawns.push(spawn);
-        }
-        let (engine, shutdown) = builder.build().await.unwrap();
+            .security(Arc::clone(&security))
+            .build()
+            .await
+            .unwrap();
         let mut approvals = Vec::new();
         // A member invite of each CA, made as `ca/invite-create` makes it.
         let mut tokens = Vec::new();
-        for spawn in spawns {
+        for ca in prepared {
             let request = ndn_cert::InviteRequest {
                 role: "member".into(),
                 ..Default::default()
             };
-            tokens.push(spawn.invites.create(&request, "").unwrap().token);
-            engine.fib().add_nexthop(&spawn.prefix, spawn.face_id, 0);
-            approvals.push(crate::ca::spawn(spawn, &engine).unwrap().approvals.unwrap());
+            tokens.push(ca.invites().create(&request, "").unwrap().token);
+            let host = ca
+                .start(&engine, tokio_util::sync::CancellationToken::new())
+                .unwrap();
+            approvals.push(host.approvals().cloned().unwrap());
         }
         let startup: Arc<dyn Signer> = Arc::new(Ed25519Signer::from_seed(
             &[1; 32],
