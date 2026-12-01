@@ -296,7 +296,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let root = sc.step(
         "c makes /dvapp (init, sealed-file root): its producer's Data validates where /dvapp \
          is held",
-        |cx| init_root(cx, "c", NS, "c"),
+        |cx| init_root(cx, "c", NS, "c", crate::world::Enrolment::NewDefault),
     )?;
     // Under c's device identity, so c may sign it.
     let prefix = format!("{}/app", root.identity);

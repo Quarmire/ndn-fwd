@@ -358,7 +358,9 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.world.add("phone", 4, to_root);
 
     let root = sc.step("init the root device of /ap", |cx| {
-        init_root(cx, "root", NS, "desk")
+        // Admin and node requests here go by anchor link without an invite:
+        // the policy from before members were confirmed, stated.
+        init_root(cx, "root", NS, "desk", crate::world::Enrolment::ByInvite)
     })?;
     sc.step(
         "start the root device with its CA, and laptop, tablet and phone",

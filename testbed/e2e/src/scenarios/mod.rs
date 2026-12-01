@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::run::Op;
 use crate::step::{Abort, Cx, Scenario, StepResult};
-use crate::world::{addr, now_unix, parse_utc};
+use crate::world::{Enrolment, addr, now_unix, parse_utc};
 
 mod address_change;
 mod approval;
@@ -159,22 +159,33 @@ pub fn root_info(out: &crate::run::Out) -> StepResult<RootInfo> {
     })
 }
 
-/// `ndn-fwd init` with a sealed-file root on `node`'s PIB.
-pub fn init_root(cx: &mut Cx<'_>, node: &str, ns: &str, device: &str) -> StepResult<RootInfo> {
-    init_root_with(cx, node, ns, device, false).map(|(info, _)| info)
+/// `ndn-fwd init` with a sealed-file root on `node`'s PIB, the namespace
+/// made with `enrolment`.
+pub fn init_root(
+    cx: &mut Cx<'_>,
+    node: &str,
+    ns: &str,
+    device: &str,
+    enrolment: Enrolment,
+) -> StepResult<RootInfo> {
+    init_root_with(cx, node, ns, device, false, enrolment).map(|(info, _)| info)
 }
 
-/// `ndn-fwd init` with a sealed-file root on `node`'s PIB; with `config`,
-/// `-c` names `node`'s config, written first from its current settings
-/// (its `[ca]` link keys and `[[ca.relay]]` go into the trust context).
-/// The init output too.
+/// `ndn-fwd init` with a sealed-file root on `node`'s PIB, the namespace
+/// made with `enrolment` (which `node`'s CA tables then state too); with
+/// `config`, `-c` names `node`'s config, written first from its current
+/// settings (its `[ca]` link keys and `[[ca.relay]]` go into the trust
+/// context), else a stated `enrolment` alone is passed by `-c`. The init
+/// output too.
 pub fn init_root_with(
     cx: &mut Cx<'_>,
     node: &str,
     ns: &str,
     device: &str,
     config: bool,
+    enrolment: Enrolment,
 ) -> StepResult<(RootInfo, crate::run::Out)> {
+    cx.w.node_mut(node).cfg.enrolment = enrolment;
     let pib = cx.w.node(node).pib();
     let mut op = cx
         .tool("ndn-fwd")
@@ -187,6 +198,14 @@ pub fn init_root_with(
         std::fs::write(n.config(), n.render())
             .map_err(|e| format!("{}: {e}", n.config().display()))?;
         op = op.arg("-c").arg(n.cfg_arg());
+    } else if enrolment != Enrolment::NewDefault {
+        let path = cx.w.node(node).dir.join("init.toml");
+        let stated = format!(
+            "[[ca]]\nenabled = false\nprefix = \"{ns}\"\nidentity = \"{ns}/CA\"\n{}",
+            enrolment.keys()
+        );
+        std::fs::write(&path, stated).map_err(|e| format!("{}: {e}", path.display()))?;
+        op = op.arg("-c").arg(path.display().to_string());
     }
     let out = cx.ok(op, "init")?;
     cx.expect_version(node, ns, 1)?;

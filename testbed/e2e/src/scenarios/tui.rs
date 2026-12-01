@@ -112,7 +112,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     );
 
     let root = sc.step("init the main device", |cx| {
-        init_root(cx, "root", NS, "desk")
+        init_root(cx, "root", NS, "desk", crate::world::Enrolment::ByInvite)
     })?;
     sc.step(
         "start the main device's daemon with its CA, and laptop, phone and spare",

@@ -20,9 +20,10 @@
 //! A PIB-backed CA identity `/<ns>/CA` serves the namespace `/<ns>`:
 //! issuance follows the role layout ([`ndn_cert::RolePolicy`]) — device keys
 //! `/<ns>/<role>/<device>/KEY/…` only; the roles the namespace's trust
-//! context certifies on an admin's approval (its enrollment hint, default
-//! `admin` and `node`; [`ndn_cert::ApprovalPolicy`]) need one, invites admit members
-//! and guests. Every CA offers the `token` challenge over its invites
+//! context certifies on an admin's approval (its enrollment hint; a new
+//! namespace's: `admin`, `node` and `member`, each also needing an invite;
+//! [`ndn_cert::ApprovalPolicy`]) need one, invites alone admit the others
+//! (guests). Every CA offers the `token` challenge over its invites
 //! ([`ndn_cert::CaInvites`]): a trust administrator makes them at runtime through the
 //! management verbs `ca/invite-create|list|withdraw` (`ndn-fwd-tokens`), each
 //! scoped to `/<ns>/<role>`, so it cannot certify any other role. Each role's
@@ -208,9 +209,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pib = FilePib::new(dir.path()).unwrap();
         let ns: ndn_packet::Name = "/home/bob".parse().unwrap();
-        ndn_cert::init_namespace_in_pib(&pib, &ns, "desk", false, &ndn_cert::NewRootStore::File)
-            .await
-            .expect("namespace init");
+        // An admin asks without an invite: the policy from before members
+        // were confirmed (approval needs no invite).
+        crate::enroll::tests::init_by_invite(&pib, &ns).await;
         let cfg = CaTomlConfig {
             enabled: true,
             prefix: "/home/bob".into(),

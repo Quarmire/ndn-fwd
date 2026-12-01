@@ -371,7 +371,13 @@ fn linked_through_relay(
         ),
         |cx| {
             cx.concept("open community relay");
-            let relay_root = init_root(cx, "relay", ns.relay, "relay")?;
+            let relay_root = init_root(
+                cx,
+                "relay",
+                ns.relay,
+                "relay",
+                crate::world::Enrolment::NewDefault,
+            )?;
             let relay = cx.w.node_mut("relay");
             relay.cfg.identity = Some(relay_root.identity.clone());
             relay.cfg.extra_toml = format!(
@@ -406,7 +412,14 @@ fn linked_through_relay(
             for (node, ns) in [("alice", ns.a), ("bob", ns.b)] {
                 cx.w.node_mut(node).cfg.extra_toml =
                     format!("[ca]\nprefix = \"{ns}\"\n\n{advertised}");
-                let (root, out) = init_root_with(cx, node, ns, node, true)?;
+                let (root, out) = init_root_with(
+                    cx,
+                    node,
+                    ns,
+                    node,
+                    true,
+                    crate::world::Enrolment::NewDefault,
+                )?;
                 let relays = out.kv_all("relay");
                 if relays.len() != 1 || !relays[0].contains(&relay_root.identity) {
                     return Err(format!(

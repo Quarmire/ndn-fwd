@@ -162,10 +162,16 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.world.add("other", 6, NodeCfg::default());
 
     let root = sc.step("init the root device of /ng", |cx| {
-        init_root(cx, "root", NS, "desk")
+        init_root(cx, "root", NS, "desk", crate::world::Enrolment::ByInvite)
     })?;
     let other = sc.step("init the root device of another namespace /ot", |cx| {
-        init_root(cx, "other", OTHER, "desk")
+        init_root(
+            cx,
+            "other",
+            OTHER,
+            "desk",
+            crate::world::Enrolment::ByInvite,
+        )
     })?;
     sc.step("start the root device with its CA", |cx| {
         cx.w.node_mut("root").cfg.identity = Some(root.identity.clone());

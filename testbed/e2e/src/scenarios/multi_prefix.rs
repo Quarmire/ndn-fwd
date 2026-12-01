@@ -359,8 +359,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let (a, c) = sc.step(
         "owner: init the roots of trusted prefixes /mpa and /mpc in one PIB, each in its own root store",
         |cx| {
-            let a = init_root(cx, "owner", A, "desk")?;
-            let c = init_root(cx, "owner", C, "desk")?;
+            let a = init_root(cx, "owner", A, "desk", crate::world::Enrolment::ByInvite)?;
+            let c = init_root(cx, "owner", C, "desk", crate::world::Enrolment::ByInvite)?;
             let pib = cx.w.node("owner").pib().display().to_string();
             let op = cx.tool("ndn-fwd").args(["root-key", "status", "--pib", &pib]);
             let out = cx.ok(op, "root-key status")?;
@@ -373,7 +373,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     let b = sc.step("rootb: init the root of trusted prefix /mpb", |cx| {
-        init_root(cx, "rootb", B, "home")
+        init_root(cx, "rootb", B, "home", crate::world::Enrolment::ByInvite)
     })?;
     sc.step(
         "owner runs the CAs of both trusted prefixes from one config (one [[ca]] each) and reports itself owner of both",

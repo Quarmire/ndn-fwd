@@ -201,7 +201,14 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 NAMESPACES.relay,
                 addr(RELAY)
             );
-            let (root, _) = init_root_with(cx, "repo", OPERATOR, "repo", true)?;
+            let (root, _) = init_root_with(
+                cx,
+                "repo",
+                OPERATOR,
+                "repo",
+                true,
+                crate::world::Enrolment::NewDefault,
+            )?;
             if root.identity != REPO_DEVICE {
                 return Err(format!(
                     "the repo is {}, expected {REPO_DEVICE}",

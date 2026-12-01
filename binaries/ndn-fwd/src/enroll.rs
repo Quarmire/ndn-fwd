@@ -107,23 +107,35 @@ pub(crate) mod tests {
         }
     }
 
+    /// `ns` initialized in `pib` with members enrolled by invite alone
+    /// ([`ndn_cert::ApprovalPolicy::default`]: approval roles admin and node,
+    /// no invite required), for tests about something other than the
+    /// enrolment policy.
+    pub(crate) async fn init_by_invite(pib: &FilePib, ns: &Name) -> ndn_cert::PersistedNamespace {
+        ndn_cert::init_namespace_in_pib_with(
+            pib,
+            ns,
+            "desk",
+            false,
+            &ndn_cert::NewRootStore::File,
+            &ndn_cert::NamespacePolicies {
+                approval: ndn_cert::ApprovalPolicy::default(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    }
+
     /// One engine carrying the root device's CA (PIB `root_dev`, one invite per
     /// label in `tokens`, made through the CA's invites) and
     /// trust-context publisher, and the enrolling node's trust-admin backend (PIB
     /// `device`, holding the root device's trust context already, signing with an
-    /// ephemeral key).
+    /// ephemeral key); members enroll by invite alone ([`init_by_invite`]).
     pub(crate) async fn node(root_dev: &Path, device: &Path, tokens: &[&str]) -> Node {
         let ns: Name = "/home/bob".parse().unwrap();
         let pib = FilePib::new(root_dev).unwrap();
-        let persisted = ndn_cert::init_namespace_in_pib(
-            &pib,
-            &ns,
-            "desk",
-            false,
-            &ndn_cert::NewRootStore::File,
-        )
-        .await
-        .unwrap();
+        let persisted = init_by_invite(&pib, &ns).await;
         let cfg = CaTomlConfig {
             enabled: true,
             prefix: "/home/bob".into(),
@@ -790,15 +802,7 @@ pub(crate) mod tests {
         let security = Arc::new(SecurityManager::new());
         let keyring = Arc::clone(security.keyring());
         for ns in [&a, &c] {
-            let persisted = ndn_cert::init_namespace_in_pib(
-                &root_pib,
-                ns,
-                "desk",
-                false,
-                &ndn_cert::NewRootStore::File,
-            )
-            .await
-            .unwrap();
+            let persisted = init_by_invite(&root_pib, ns).await;
             let fp = ndn_cert::anchor_fingerprint(&persisted.init.anchor);
             ndn_cert::adopt_with_tofu(&keyring, &persisted.init.context_data, ns, &fp).unwrap();
             fingerprints.push(fp);

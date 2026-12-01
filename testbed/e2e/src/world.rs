@@ -50,14 +50,44 @@ pub struct CaCfg {
     pub member_days: Option<u32>,
 }
 
+/// What enrollment a namespace made by `ndn-fwd init` needs an admin's
+/// approval for: `[ca] approval_roles` / `approval_requires_invite`, stated
+/// at init (`-c`) and by the CA's table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Enrolment {
+    /// Unstated: a new namespace's default (admin, node and member by an
+    /// invite and an admin's approval).
+    #[default]
+    NewDefault,
+    /// The policy from before members were confirmed, stated: admin and
+    /// node on an admin's approval with no invite needed, member and guest
+    /// by invite alone. For scenarios about something other than the
+    /// enrollment policy.
+    ByInvite,
+}
+
+impl Enrolment {
+    /// The `[ca]` keys that state it (none for the default).
+    pub fn keys(self) -> &'static str {
+        match self {
+            Self::NewDefault => "",
+            Self::ByInvite => {
+                "approval_roles = [\"admin\", \"node\"]\napproval_requires_invite = false\n"
+            }
+        }
+    }
+}
+
 impl CaCfg {
-    /// The table under `header` (`[ca]` or `[[ca]]`); its
-    /// `[ca.cert_validity_days]` belongs to it (in an array, to the last
-    /// table).
-    fn render(&self, header: &str) -> String {
+    /// The table under `header` (`[ca]` or `[[ca]]`), stating `enrolment`;
+    /// its `[ca.cert_validity_days]` belongs to it (in an array, to the
+    /// last table).
+    fn render(&self, header: &str, enrolment: Enrolment) -> String {
         let mut s = format!(
-            "{header}\nenabled = true\nprefix = \"{}\"\nidentity = \"{}\"\n\n",
-            self.prefix, self.identity,
+            "{header}\nenabled = true\nprefix = \"{}\"\nidentity = \"{}\"\n{}\n",
+            self.prefix,
+            self.identity,
+            enrolment.keys(),
         );
         if let Some(d) = self.member_days {
             s.push_str(&format!("[ca.cert_validity_days]\nmember = {d}\n\n"));
@@ -105,6 +135,9 @@ pub struct NodeCfg {
     pub peers: Vec<PeerCfg>,
     /// Further config, appended verbatim (e.g. `[relay_service]`).
     pub extra_toml: String,
+    /// The enrollment policy its namespaces are made with and its CAs
+    /// state ([`crate::scenarios::init_root`] sets it).
+    pub enrolment: Enrolment,
 }
 
 /// One `[[peer]]`.
@@ -271,10 +304,10 @@ impl Node {
         s.push_str(&format!("context_refresh_secs = {}\n", c.refresh_secs));
         s.push_str(&format!("context_sync = {}\n\n", c.context_sync));
         if let Some(ca) = &c.ca {
-            s.push_str(&ca.render("[ca]"));
+            s.push_str(&ca.render("[ca]", c.enrolment));
         }
         for ca in &c.cas {
-            s.push_str(&ca.render("[[ca]]"));
+            s.push_str(&ca.render("[[ca]]", c.enrolment));
         }
         // NDN_E2E_LOG overrides the daemons' tracing filter (e.g. "info,security=debug").
         let level = std::env::var("NDN_E2E_LOG").unwrap_or_else(|_| "info".to_owned());
@@ -329,6 +362,12 @@ impl Node {
         }
         for ca in &c.cas {
             v.extend(ca.settings("[[ca]]"));
+        }
+        if c.enrolment == Enrolment::ByInvite && (c.ca.is_some() || !c.cas.is_empty()) {
+            v.push(
+                "config: [ca] approval_roles = admin, node; approval_requires_invite = false"
+                    .to_owned(),
+            );
         }
         v.push(format!(
             "config: [security] context_refresh_secs = {}",

@@ -50,7 +50,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     );
 
     let root = sc.step("init the root device", |cx| {
-        init_root(cx, "root", NS, "desk")
+        init_root(cx, "root", NS, "desk", crate::world::Enrolment::ByInvite)
     })?;
     sc.step(
         "start the root device (CA) and the relay; relay adopts by fingerprint link",

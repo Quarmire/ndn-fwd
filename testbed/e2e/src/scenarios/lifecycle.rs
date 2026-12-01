@@ -59,7 +59,7 @@ pub fn run(sc: &mut Scenario, push: bool) -> Result<(), Abort> {
 
     let root = sc.step(
         "init the root device (sealed-file root, passphrase via env)",
-        |cx| init_root(cx, "root", ns, "desk"),
+        |cx| init_root(cx, "root", ns, "desk", crate::world::Enrolment::ByInvite),
     )?;
     sc.step(
         "start the root device's daemon with its CA (member lifetime 1 day)",

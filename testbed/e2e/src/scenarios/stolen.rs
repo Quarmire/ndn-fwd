@@ -375,7 +375,13 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     );
 
     let root = sc.step("init the laptop as the root device of /st", |cx| {
-        let root = init_root(cx, "laptop", NS, "laptop")?;
+        let root = init_root(
+            cx,
+            "laptop",
+            NS,
+            "laptop",
+            crate::world::Enrolment::ByInvite,
+        )?;
         if root.identity != LAPTOP {
             return Err(format!(
                 "the laptop is {}, expected {LAPTOP} (the members' peer entries)",

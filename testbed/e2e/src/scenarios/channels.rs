@@ -751,8 +751,14 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                          relay_roles = [\"admin\", \"node\"]\n"
                     );
                 }
-                let (root, _) =
-                    init_root_with(cx, node, ns, device, matches!(node, "rroot" | "dave"))?;
+                let (root, _) = init_root_with(
+                    cx,
+                    node,
+                    ns,
+                    device,
+                    matches!(node, "rroot" | "dave"),
+                    crate::world::Enrolment::ByInvite,
+                )?;
                 cx.evidence(&format!("{node}: init {ns}: device {}", root.identity));
                 roots.push(root);
             }

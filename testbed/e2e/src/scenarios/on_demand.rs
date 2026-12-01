@@ -195,7 +195,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         fs::set_permissions(&notifier, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
     })?;
     let root = sc.step("init the root device", |cx| {
-        init_root(cx, "root", NS, "home")
+        init_root(cx, "root", NS, "home", crate::world::Enrolment::ByInvite)
     })?;
     sc.step("start the root device's daemon with its CA", |cx| {
         cx.w.node_mut("root").cfg.identity = Some(root.identity.clone());

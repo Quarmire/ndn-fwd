@@ -235,7 +235,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             identity: n("/CA"),
             member_days: None,
         });
-        let (info, out) = init_root_with(cx, "root", NS, "desk", true)?;
+        let (info, out) =
+            init_root_with(cx, "root", NS, "desk", true, crate::world::Enrolment::ByInvite)?;
         let relays = out.kv_all("relay");
         for r in &relays {
             cx.evidence(&format!("init: relay = {r}"));
@@ -390,7 +391,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.step(
         "init /rb's root device, start its CA, make two member invites there; b1 and b2 enroll",
         |cx| {
-            let info = init_root(cx, "broot", NS_B, "home")?;
+            let info = init_root(cx, "broot", NS_B, "home", crate::world::Enrolment::ByInvite)?;
             let broot = cx.w.node_mut("broot");
             broot.cfg.identity = Some(info.identity.clone());
             broot.cfg.ca = Some(CaCfg {
@@ -431,7 +432,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     })?;
 
     let club_key = sc.step("club, the root device of /rc, runs an open relay (one link per namespace)", |cx| {
-        let info = init_root(cx, "club", NS_C, "club")?;
+        let info = init_root(cx, "club", NS_C, "club", crate::world::Enrolment::ByInvite)?;
         let club = cx.w.node_mut("club");
         club.cfg.identity = Some(info.identity);
         club.cfg.extra_toml = "[relays]\nnamespace = false\n\n[relay_service]\nserve = \"open\"\nlinks_per_namespace = 1\n".into();
