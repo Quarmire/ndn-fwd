@@ -1195,6 +1195,75 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
                                       but none are loaded"
             .to_owned(),
         "ca-not-started" => format!("the certificate authority did not start{}", w.error()),
+        "pair-busy" => "the certificate authority is answering as many pairing requests as it \
+                        allows right now"
+            .to_owned(),
+        "pair-too-many-open" => format!(
+            "as many pairing codes are open as the certificate authority keeps{}: withdraw one \
+             or let it expire",
+            w.wrap("max", " (", ")")
+        ),
+        "pair-no-contact" => format!(
+            "no pairing code was made for {ns}: no relay can be reached and this device has no \
+             address of its own to put in it; add a relay, or pair where both devices share Wi-Fi"
+        ),
+        "pair-lan-only" => format!(
+            "no relay is advertised for {ns}, so the pairing code carries this device's own \
+             address and works only where the other device shares its Wi-Fi"
+        ),
+        "pair-needs-confirmation" => format!(
+            "the rules of {ns} do not confirm pairings, so no pairing code was made: make the \
+             role need an invite and an admin's approval and publish a new version"
+        ),
+        "pair-no-namespace" => "a demo certificate authority makes no pairing codes".to_owned(),
+        "pair-unknown" => format!(
+            "the certificate authority holds no pairing code{}",
+            w.wrap("id", " ", "")
+        ),
+        "pair-not-a-pairing-code" => format!(
+            "this code names {}, not a certificate authority: it is an invitation to join, not \
+             a pairing code",
+            w.named("device", "a device")
+        ),
+        "pair-code-unreadable" => format!(
+            "the pairing code does not read, so nothing was dialled: check the words for a typo \
+             or a missing one{}",
+            w.error()
+        ),
+        "pair-contact-unknown" => format!(
+            "the pairing code's first contact{} is neither a relay {ns} lists nor the device \
+             that made the code, so it was not dialled",
+            w.paren("contact")
+        ),
+        "pair-unreachable" => format!(
+            "the pairing code's first contact{} did not answer",
+            w.paren("contact")
+        ),
+        "pair-hint-damaged" => "the pairing record that came back failed its check: it is \
+                                damaged, or it is not from the device that made the code"
+            .to_owned(),
+        "pair-anchor-mismatch" => format!(
+            "the expected fingerprint of {ns} differs from the one in the pairing code: a wrong \
+             code, or not the device that made it"
+        ),
+        "pair-ca-not-certified" => format!(
+            "the certificate authority's certificate{} is not valid for {ns}{}",
+            w.wrap("certificate", " ", ""),
+            w.paren("why")
+        ),
+        "pair-expired" => "the pairing code has expired: make a new one".to_owned(),
+        "pair-used" => "the pairing code was used already: make a new one".to_owned(),
+        "pair-withdrawn" => "the pairing code was withdrawn on the device that made it: make a \
+                             new one"
+            .to_owned(),
+        "pair-already-member" => format!(
+            "this device is a member of {ns} already{}",
+            w.paren("identity")
+        ),
+        "pair-namespace-conflict" => format!(
+            "this device trusts {ns} with another expected fingerprint than the pairing code's: \
+             pair from a device that trusts the same one"
+        ),
         "revoke-outside-namespace" => format!(
             "{} is outside every trusted prefix this device is the main device of",
             w.named("name", "the name")
