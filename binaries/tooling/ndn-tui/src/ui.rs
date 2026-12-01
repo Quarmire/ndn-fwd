@@ -674,18 +674,20 @@ fn draw_prefix(f: &mut Frame, app: &App, ns: &str, area: Rect) {
                     .map(|m| {
                         let name = m.device.clone().unwrap_or_else(|| m.identity.clone());
                         let role = m.role.as_deref().map(words::role).unwrap_or_default();
-                        let revoked = matches!(m.state, ndn_cert::DeviceState::Revoked { .. });
+                        use ndn_cert::DeviceState;
+                        let (name_style, state_style) = match m.state {
+                            DeviceState::Valid { .. } => (bold(), Style::new()),
+                            DeviceState::Renewing { .. } => (bold(), Style::new().fg(WARN)),
+                            DeviceState::KeyToEnd { .. } | DeviceState::Replaced { .. } => {
+                                (bold(), Style::new().fg(BAD))
+                            }
+                            DeviceState::Lapsed { .. } => (dim(), dim()),
+                            DeviceState::Revoked { .. } => (dim(), Style::new().fg(BAD)),
+                        };
                         let mut spans = vec![
-                            Span::styled(
-                                format!("{name:<16}"),
-                                if revoked { dim() } else { bold() },
-                            ),
-                            Span::raw(format!(" {role:<17}")),
-                            if revoked {
-                                Span::styled(" removed", Style::new().fg(BAD))
-                            } else {
-                                Span::raw(format!(" certified until {}", date(&m.valid_until)))
-                            },
+                            Span::styled(format!("{name:<16}"), name_style),
+                            Span::raw(format!(" {role:<17} ")),
+                            Span::styled(words::device_state(&m.state), state_style),
                         ];
                         if app.details {
                             spans.push(Span::styled(
@@ -721,6 +723,12 @@ fn draw_prefix(f: &mut Frame, app: &App, ns: &str, area: Rect) {
                             )),
                             state,
                         ];
+                        if i.info.pairing.is_some() {
+                            spans.push(Span::styled(
+                                format!(" · {}", words::PAIRING_CODE),
+                                Style::new().fg(WARN),
+                            ));
+                        }
                         if let Some(d) = &i.info.device {
                             spans.push(Span::raw(format!(" · for {d}")));
                         }

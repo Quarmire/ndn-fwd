@@ -17,6 +17,7 @@ use ndn_cert::report::{
     ContextChange, Decision, Detail, EnrollmentEnd, MembershipChange, MembershipEvent,
     MembershipRelation, NextStep, Params, RenewalFailure, TrustEvent, TrustRefusal,
 };
+use ndn_cert::{DeviceState, RevokedBy};
 use ndn_mgmt_wire::LinkDetail;
 use ndn_mgmt_wire::events::LinkEvent;
 use ndn_namespace::root::{SecretKind, SecretPurpose, SecretRequest, VersionChange};
@@ -218,6 +219,68 @@ pub fn role(role: &str) -> String {
         other => other.to_owned(),
     }
 }
+
+/// A device's state in the Members table, as ndn-cert decides it. Times
+/// from the device's own certificate (valid until) are signed; the moment
+/// it passed is read on this device's clock, and the words say so.
+pub fn device_state(state: &DeviceState) -> String {
+    match state {
+        DeviceState::Valid { until } => format!("certified until {}", day(*until)),
+        DeviceState::Renewing {
+            until,
+            last_failure,
+        } => {
+            let mut text = format!(
+                "renewal due, by this device's clock · certified until {}",
+                day(*until)
+            );
+            if let Some(code) = last_failure {
+                let why = sentence(code, &Params::default()).unwrap_or_else(|| code.clone());
+                text.push_str(&format!(" · the last renewal failed: {why}"));
+            }
+            text
+        }
+        DeviceState::Lapsed { at } => {
+            format!(
+                "certificate lapsed since {}, by this device's clock",
+                day(*at)
+            )
+        }
+        DeviceState::KeyToEnd { lapsed_at, .. } => format!(
+            "key to end since {}, by this device's clock",
+            day(*lapsed_at)
+        ),
+        DeviceState::Replaced { enrolled, .. } => {
+            format!("replaced by a newer key since {}", day(*enrolled))
+        }
+        DeviceState::Revoked { by: RevokedBy::Ca } => "removed".to_owned(),
+        DeviceState::Revoked {
+            by: RevokedBy::Version { version },
+        } => format!("removed in version {version}"),
+    }
+}
+
+/// The UTC day of `ms` (Unix milliseconds): "3 Jan 2027".
+fn day(ms: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    // Days since 1970-01-01 to a civil date (H. Hinnant's algorithm).
+    let z = (ms / 86_400_000) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{d} {} {y}", MONTHS[(m - 1) as usize])
+}
+
+/// The mark of a CA invite that is a pairing code (`pairing` is set); a
+/// pairing code's hint is never shown.
+pub const PAIRING_CODE: &str = "pairing code";
 
 /// Where a root key is kept (`os-keyring`, `sealed-file`, `yubikey-piv`,
 /// `file`).

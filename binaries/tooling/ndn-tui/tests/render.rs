@@ -6,8 +6,8 @@
 
 use ndn_cert::report::{IdentityStatus, MembershipInfo, MembershipRelation, RootStoreStatus};
 use ndn_cert::{
-    CaInviteListing, CaIssuedListing, CreatedInvite, InviteEntry, InviteInfo, InviteState,
-    IssuedEntry,
+    CaInviteListing, CaIssuedListing, CreatedInvite, DeviceState, InviteEntry, InviteInfo,
+    InvitePairing, InviteState, IssuedEntry, RevokedBy,
 };
 use ndn_mgmt_wire::{
     ApprovalListing, LinkEntry, LinkFaultReport, LinkListing, LinkPathEntry, LinkRelayEntry,
@@ -82,6 +82,19 @@ fn invite_entry(id: &str, state: InviteState) -> InviteEntry {
 }
 
 fn issued(device: &str, revoked: bool) -> IssuedEntry {
+    issued_in(
+        device,
+        if revoked {
+            DeviceState::Revoked { by: RevokedBy::Ca }
+        } else {
+            DeviceState::Valid {
+                until: 1_798_761_600_000,
+            }
+        },
+    )
+}
+
+fn issued_in(device: &str, state: DeviceState) -> IssuedEntry {
     IssuedEntry {
         certificate: format!("/home/bob/member/{device}/KEY/%01/NDNCERT/v=1"),
         key: format!("/home/bob/member/{device}/KEY/%01"),
@@ -90,15 +103,7 @@ fn issued(device: &str, revoked: bool) -> IssuedEntry {
         device: Some(device.into()),
         valid_from: "20261001T000000Z".into(),
         valid_until: "20270101T000000Z".into(),
-        state: if revoked {
-            ndn_cert::DeviceState::Revoked {
-                by: ndn_cert::RevokedBy::Ca,
-            }
-        } else {
-            ndn_cert::DeviceState::Valid {
-                until: 1_798_761_600_000,
-            }
-        },
+        state,
     }
 }
 
@@ -613,5 +618,113 @@ async fn a_prefix_named_after_its_own_key_is_shared_by_its_name_alone() {
     match &app.modal {
         Some(Modal::Started(started)) => assert_eq!(started.link.as_ref(), Some(&name_link)),
         other => panic!("not started: {other:?}"),
+    }
+}
+
+/// The line of `screen` naming `who`, and its index.
+fn line_of<'a>(screen: &'a str, who: &str) -> (usize, &'a str) {
+    screen
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(who))
+        .unwrap_or_else(|| panic!("no line for {who}:\n{screen}"))
+}
+
+/// Members shows each device in the state ndn-cert decided, in the
+/// listing's order (the TUI sorts nothing), in the panel's words.
+#[test]
+fn members_show_each_state_in_the_listing_order() {
+    let at = 1_798_934_400_000; // 3 Jan 2027
+    let listed = vec![
+        issued_in("zed", DeviceState::Valid { until: at }),
+        issued_in(
+            "yan",
+            DeviceState::Renewing {
+                until: at,
+                last_failure: Some("nothing-to-renew".into()),
+            },
+        ),
+        issued_in(
+            "xia",
+            DeviceState::KeyToEnd {
+                lapsed_at: at,
+                held_before: at,
+            },
+        ),
+        issued_in(
+            "wes",
+            DeviceState::Replaced {
+                by: "/home/bob/member/wes/KEY/%02".parse().unwrap(),
+                enrolled: at,
+                held_before: at,
+            },
+        ),
+        issued_in("vic", DeviceState::Lapsed { at }),
+        issued_in(
+            "una",
+            DeviceState::Revoked {
+                by: RevokedBy::Version { version: 8 },
+            },
+        ),
+    ];
+    let mut app = app();
+    app.handle(Msg::Update(Update::Issued(Ok(vec![CaIssuedListing {
+        ca: "/home/bob".into(),
+        namespace: "/home/bob".into(),
+        certificates: listed.clone(),
+    }]))));
+    app.screen = Screen::Prefix("/home/bob".into());
+    app.section = Section::Members;
+    let screen = render(&app, 220, 60);
+    let mut last = 0;
+    for m in &listed {
+        let name = m.device.as_deref().unwrap();
+        let (i, line) = line_of(&screen, &format!("{name:<16}"));
+        assert!(i > last, "{name} is out of the listing order:\n{screen}");
+        last = i;
+        let words = words::device_state(&m.state);
+        assert!(line.contains(&words), "{name} lacks \"{words}\":\n{line}");
+    }
+    assert_eq!(
+        words::device_state(&listed[2].state),
+        "key to end since 3 Jan 2027, by this device's clock"
+    );
+    assert!(words::device_state(&listed[1].state).contains("renewal due"));
+}
+
+/// Invites marks pairing codes from `pairing`, and never shows the
+/// pairing hint.
+#[test]
+fn invites_mark_pairing_codes_and_never_show_the_hint() {
+    let hint = "c0ffee00c0ffee00c0ffee00c0ffee00";
+    let mut pairing = invite_entry("inv-pair", InviteState::Outstanding);
+    pairing.info.pairing = Some(InvitePairing {
+        hint: hint.into(),
+        mode: "token".into(),
+    });
+    pairing.info.device = Some("tablet".into());
+    let mut app = app();
+    app.handle(Msg::Update(Update::Invites(Ok(vec![CaInviteListing {
+        ca: "/home/bob".into(),
+        namespace: "/home/bob".into(),
+        invites: vec![
+            pairing,
+            invite_entry("inv-open", InviteState::Outstanding),
+            invite_entry("inv-x", InviteState::Withdrawn),
+        ],
+    }]))));
+    app.screen = Screen::Prefix("/home/bob".into());
+    app.section = Section::Invites;
+    for details in [false, true] {
+        app.details = details;
+        let screen = render(&app, 220, 60);
+        assert!(!screen.contains(hint), "the hint is shown:\n{screen}");
+        let (_, line) = line_of(&screen, "for tablet");
+        assert!(line.contains(words::PAIRING_CODE), "{line}");
+        let marked = screen
+            .lines()
+            .filter(|l| l.contains(words::PAIRING_CODE))
+            .count();
+        assert_eq!(marked, 1, "only the pairing code is marked:\n{screen}");
     }
 }

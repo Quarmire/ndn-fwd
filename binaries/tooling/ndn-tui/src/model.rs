@@ -504,24 +504,17 @@ impl Model {
         invites
     }
 
-    /// The devices this device's CA certified in `namespace`: the members
-    /// as the main device knows them, current ones first.
+    /// The devices this device's CA certified in `namespace`, in the
+    /// listing's order (ndn-cert decides it: valid, renewing, key to end,
+    /// replaced, lapsed, revoked).
     pub fn members_in(&self, namespace: &str) -> Vec<&IssuedEntry> {
-        let mut members: Vec<&IssuedEntry> = self
-            .issued
+        self.issued
             .get()
             .into_iter()
             .flatten()
             .filter(|l| l.namespace == namespace)
             .flat_map(|l| l.certificates.iter())
-            .collect();
-        let revoked = |m: &IssuedEntry| matches!(m.state, ndn_cert::DeviceState::Revoked { .. });
-        members.sort_by(|a, b| {
-            revoked(a)
-                .cmp(&revoked(b))
-                .then_with(|| a.identity.cmp(&b.identity))
-        });
-        members
+            .collect()
     }
 
     /// The root facts of `namespace`, when this is its main device.
