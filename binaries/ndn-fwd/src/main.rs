@@ -141,8 +141,9 @@ USAGE:
                                           role schema and the enrollment policy
                                           ([ca] approval_roles /
                                           approval_requires_invite of -c, else
-                                          admin, node by an admin's approval;
-                                          member, guest by invite), the link
+                                          admin, node, member by an invite
+                                          and an admin's approval; guest by
+                                          invite), the link
                                           policy ([ca] link_roles /
                                           relay_roles / enrollment_links /
                                           direct_paths / direct_pairs of -c,
@@ -1286,6 +1287,7 @@ async fn main() -> Result<()> {
         Arc::clone(&trust_keyring),
         active_identity.as_ref(),
         Arc::clone(&own_certs),
+        links::ca_keys(&ca_hosts),
         &fwd_config,
         cancel.child_token(),
     )?;

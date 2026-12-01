@@ -27,6 +27,7 @@ use ndn_link::{
     HostCandidates, LinkMode, LinkSetup, LinkTrust, Links, OwnMembership, PeerId, PeerSpec, Quotas,
     RelayOptions, RelayService, RelaySource, RelayUse, ServePolicy, WakeNotifier, WakeRequest,
 };
+use ndn_namespace::ca_host::CaHost;
 use ndn_packet::Name;
 use ndn_security::{Certificate, Keyring};
 use tokio_util::sync::CancellationToken;
@@ -278,11 +279,13 @@ impl WakeNotifier for WakeCommand {
 }
 
 /// The daemon's trust data: the keyring, the certificates it serves, the
-/// identities it signs as, and the engine's validated-certificate cache.
+/// identities it signs as, the keys of the namespace CAs it runs and the
+/// engine's validated-certificate cache.
 struct DaemonTrust {
     keyring: Arc<Keyring>,
     own_certs: Arc<OwnCertificates>,
     identity: Arc<ActiveIdentity>,
+    ca_keys: Vec<OwnMembership>,
     engine: ForwarderEngine,
 }
 
@@ -331,6 +334,11 @@ impl LinkTrust for DaemonTrust {
             .collect()
     }
 
+    /// The key of each namespace CA this daemon runs.
+    fn own_ca_keys(&self) -> Vec<OwnMembership> {
+        self.ca_keys.clone()
+    }
+
     fn known_certificate(&self, name: &Name) -> Option<Certificate> {
         self.own_certs.certificate(name).or_else(|| {
             self.engine
@@ -344,6 +352,20 @@ impl LinkTrust for DaemonTrust {
             .validator()
             .and_then(|v| v.cert_cache().get_by_key_digest(&fingerprint.0))
     }
+}
+
+/// The key of each running namespace CA of `hosts` as a membership of its
+/// namespace, shown on this device's links; a demo CA has none.
+pub(crate) fn ca_keys(hosts: &[CaHost]) -> Vec<OwnMembership> {
+    hosts
+        .iter()
+        .filter_map(CaHost::own_membership)
+        .map(|m| OwnMembership {
+            namespace: m.namespace.clone(),
+            chain: m.chain.clone(),
+            signer: Arc::clone(&m.signer),
+        })
+        .collect()
 }
 
 /// Refuse to start a daemon built with ndn-link's test-only fault layer
@@ -377,13 +399,14 @@ pub(crate) fn check_fault_layer(config: &ForwarderConfig) -> anyhow::Result<()> 
 /// Start this device's links whenever it has a key: listen when `[[face]]
 /// kind = "quic"` is configured (and not `listen = false`), link to its
 /// relays (the namespace's and `[[relay]]`) and each `[[peer]]` by its mode,
-/// punch direct paths. `None` when the daemon runs without a key and
-/// nothing asks for links.
+/// punch direct paths; each hello shows `ca_keys` ([`ca_keys`]). `None` when
+/// the daemon runs without a key and nothing asks for links.
 pub(crate) fn spawn(
     engine: &ForwarderEngine,
     keyring: Arc<Keyring>,
     identity: Option<&Arc<ActiveIdentity>>,
     own_certs: Arc<OwnCertificates>,
+    ca_keys: Vec<OwnMembership>,
     config: &ForwarderConfig,
     cancel: CancellationToken,
 ) -> anyhow::Result<Option<Arc<Links>>> {
@@ -471,6 +494,7 @@ pub(crate) fn spawn(
                 keyring,
                 own_certs,
                 identity: Arc::clone(identity),
+                ca_keys,
                 engine: engine.clone(),
             }),
             faces: Arc::new(EngineFaces(engine.clone())),
@@ -536,6 +560,65 @@ async fn follow_identity_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A running namespace CA's key is shown on this device's links: a
+    /// membership of its namespace whose chain starts at the CA
+    /// certificate and ends at the namespace root, signed by the CA key.
+    #[tokio::test]
+    async fn a_running_namespace_ca_shows_its_ca_key_on_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let pib = ndn_security::FilePib::new(dir.path()).unwrap();
+        let ns: Name = "/home/bob".parse().unwrap();
+        ndn_cert::init_namespace_in_pib(&pib, &ns, "desk", false, &ndn_cert::NewRootStore::File)
+            .await
+            .expect("namespace init");
+        let cfg = ndn_config::CaTomlConfig {
+            enabled: true,
+            prefix: "/home/bob".into(),
+            identity: "/home/bob/CA".into(),
+            ..ndn_config::CaTomlConfig::default()
+        };
+        let prepared = crate::ca::prepare_all(std::slice::from_ref(&cfg), dir.path())
+            .await
+            .expect("CA prepares")
+            .remove(0);
+        let ca_cert = prepared.certificate().expect("the CA has its certificate");
+        let root = prepared.anchor().clone();
+        let (engine, shutdown) =
+            ndn_engine::EngineBuilder::new(ndn_engine::EngineConfig::default())
+                .security_profile(ndn_security::SecurityProfile::Disabled)
+                .security(Arc::new(ndn_security::SecurityManager::new()))
+                .build()
+                .await
+                .expect("engine builds");
+        let host = prepared
+            .start(&engine, CancellationToken::new())
+            .expect("CA starts");
+
+        let shown = ca_keys(std::slice::from_ref(&host));
+        assert_eq!(shown.len(), 1, "one CA key shown: {shown:?}");
+        let m = &shown[0];
+        assert_eq!(m.namespace, ns);
+        let chain: Vec<Certificate> = m
+            .chain
+            .iter()
+            .map(|w| Certificate::decode(&ndn_packet::Data::decode(w.clone()).unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            chain[0].name, ca_cert.name,
+            "the chain starts at the CA cert"
+        );
+        assert_eq!(
+            chain.last().unwrap().name,
+            root.name,
+            "the chain ends at the namespace root"
+        );
+        assert_eq!(m.signer.key_name(), &ca_cert.key_name());
+
+        host.stop().await;
+        drop(engine);
+        shutdown.shutdown().await;
+    }
 
     /// A `[[peer]] relay` naming a `[[relay]]` resolves to that relay's id,
     /// which follows the peers'; `[[relay]]` entries are relays the user
