@@ -23,10 +23,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use ndn_cert::report::{PairOutcome, PendingEnrollInfo, code};
-use ndn_cert::{
-    CaInviteListing, InviteEntry, MadePairCode, OutgoingRequest, OutgoingState, PairCodeRequest,
-    PairJoinRequest,
-};
+use ndn_cert::{MadePairCode, OutgoingRequest, OutgoingState, PairCodeRequest, PairJoinRequest};
 use ndn_mgmt::TrustRefusal;
 use ndn_namespace::pair::ca::{PairRequest, Pairing, SystemResolver};
 use ndn_namespace::pair::join::Joined;
@@ -385,10 +382,6 @@ pub(crate) enum Command {
     /// Pair this device by the code (its words joined as typed).
     Join(String),
 }
-
-const USAGE: &str = "usage: ndn-fwd pair [--role member|guest] [--device <name>] [--ttl \
-                     <minutes>] [--ca <namespace>] | pair <code> [--device <name>] [-c \
-                     <config>]";
 
 impl Command {
     pub(crate) fn of(words: &[&str]) -> std::result::Result<Self, String> {
