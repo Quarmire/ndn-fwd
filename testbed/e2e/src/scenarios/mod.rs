@@ -28,6 +28,7 @@ mod multi_prefix;
 mod negatives;
 mod notes;
 mod on_demand;
+mod pairing;
 mod phone_links;
 mod quic_links;
 mod relays;
@@ -46,6 +47,7 @@ pub const ALL: &[&str] = &[
     "quic-links",
     "direct-paths",
     "phone-links",
+    "pairing",
     "relays",
     "on-demand",
     "membership",
@@ -74,6 +76,7 @@ pub fn run(name: &str, sc: &mut Scenario) -> Result<(), Abort> {
         "quic-links" => quic_links::run(sc),
         "direct-paths" => direct_paths::run(sc),
         "phone-links" => phone_links::run(sc),
+        "pairing" => pairing::run(sc),
         "relays" => relays::run(sc),
         "on-demand" => on_demand::run(sc),
         "membership" => membership::run(sc),

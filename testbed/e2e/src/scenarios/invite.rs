@@ -382,6 +382,21 @@ fn short_code(
     )?;
 
     sc.step(
+        "the short code given to `ndn-fwd pair` on bob's device is refused before anything is \
+         dialled: it names alice's device, not a namespace's CA (pair-not-a-pairing-code)",
+        |cx| {
+            let (refused, next, reason) = super::pairing::pair_refused(cx, "bob", &short)?;
+            if refused != "pair-not-a-pairing-code" || next != "fix-request" {
+                return Err(format!(
+                    "expected pair-not-a-pairing-code / fix-request, got {refused} / {next}: \
+                     {reason}"
+                ));
+            }
+            Ok(())
+        },
+    )?;
+
+    sc.step(
         "bob's device, a writer of the first space, joins the second by the short code alone: \
          no ForwardingHint set by hand, no route anyone set; the answer names the space, \
          writer and /ia",

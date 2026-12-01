@@ -667,6 +667,12 @@ pub fn unanswered(cx: &mut Cx<'_>, node: &str, name: &str) -> StepResult<()> {
 /// `node`'s QUIC link face to the daemon bound to `host`'s address
 /// (harness inspection: `ndn-ctl face list`).
 pub fn quic_face_to(cx: &mut Cx<'_>, node: &str, host: u8) -> StepResult<Option<u64>> {
+    Ok(quic_faces_from(cx, node, addr(host))?.into_iter().next())
+}
+
+/// `node`'s QUIC link faces whose remote address is `ip` (harness
+/// inspection: `ndn-ctl face list`).
+pub fn quic_faces_from(cx: &mut Cx<'_>, node: &str, ip: Ipv4Addr) -> StepResult<Vec<u64>> {
     let sock = cx.w.node(node).sock().display().to_string();
     let op = cx
         .tool("ndn-ctl")
@@ -676,6 +682,7 @@ pub fn quic_face_to(cx: &mut Cx<'_>, node: &str, host: u8) -> StepResult<Option<
         return Err(format!("face list on {node}: {}", out.status_text()));
     }
     let mut face = None;
+    let mut faces = Vec::new();
     for line in out.stdout.lines() {
         let t = line.trim();
         if let Some(rest) = t.strip_prefix("faceid=") {
@@ -685,12 +692,13 @@ pub fn quic_face_to(cx: &mut Cx<'_>, node: &str, host: u8) -> StepResult<Option<
                 .split(':')
                 .next()
                 .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
-                == Some(addr(host))
+                == Some(ip)
+            && let Some(f) = face
         {
-            return Ok(face);
+            faces.push(f);
         }
     }
-    Ok(None)
+    Ok(faces)
 }
 
 /// The faces `node`'s RIB routes exactly `prefix` to, with each route's
