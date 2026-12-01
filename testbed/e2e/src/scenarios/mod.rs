@@ -191,13 +191,53 @@ pub fn init_root_with(
     config: bool,
     enrolment: Enrolment,
 ) -> StepResult<(RootInfo, crate::run::Out)> {
+    init_root_in(cx, node, ns, device, config, enrolment, RootIn::SealedFile)
+}
+
+/// Where `init` keeps the namespace root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootIn {
+    /// A SafeBag sealed by the passphrase: every root operation asks for it.
+    SealedFile,
+    /// Plaintext in the PIB (`--root-store file`): the root unlocks without a secret,
+    /// as a root signing unattended (`end-keys --yes`) needs.
+    File,
+}
+
+/// [`init_root`] with the root in plaintext in the PIB ([`RootIn::File`]).
+pub fn init_root_unattended(
+    cx: &mut Cx<'_>,
+    node: &str,
+    ns: &str,
+    device: &str,
+    enrolment: Enrolment,
+) -> StepResult<RootInfo> {
+    init_root_in(cx, node, ns, device, false, enrolment, RootIn::File).map(|(info, _)| info)
+}
+
+/// [`init_root_with`], the root kept in `store`.
+fn init_root_in(
+    cx: &mut Cx<'_>,
+    node: &str,
+    ns: &str,
+    device: &str,
+    config: bool,
+    enrolment: Enrolment,
+    store: RootIn,
+) -> StepResult<(RootInfo, crate::run::Out)> {
     cx.w.node_mut(node).cfg.enrolment = enrolment;
     let pib = cx.w.node(node).pib();
     let mut op = cx
         .tool("ndn-fwd")
         .args(["init", "--namespace", ns, "--device", device, "--pib"])
         .arg(pib.display().to_string())
-        .args(["--root-store", "sealed-file"])
+        .args([
+            "--root-store",
+            match store {
+                RootIn::SealedFile => "sealed-file",
+                RootIn::File => "file",
+            },
+        ])
         .env("NDN_ROOT_PASSPHRASE", ROOT_PASS);
     if config {
         let n = cx.w.node(node);
@@ -215,6 +255,10 @@ pub fn init_root_with(
     }
     let out = cx.ok(op, "init")?;
     cx.expect_version(node, ns, 1)?;
+    let info = root_info(&out)?;
+    if store == RootIn::File {
+        return Ok((info, out));
+    }
     // Each trusted prefix's root store sits in its own directory
     // (`<pib>/root/<hex of the prefix>/`), beside the others of the PIB.
     let ns_name: ndn_packet::Name = ns.parse().map_err(|e| format!("{ns}: {e:?}"))?;
@@ -225,7 +269,6 @@ pub fn init_root_with(
             sealed.display()
         ));
     }
-    let info = root_info(&out)?;
     // The root's private key is sealed, never a PIB key.
     let root_keys: Vec<String> = cx
         .certs(node)

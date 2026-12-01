@@ -159,15 +159,16 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     )?;
 
     sc.step(
-        "alice's host lists the offer open (`offers`): its signed until, three tries left, no \
-         code, link or words",
+        "alice's host lists the offer open (`offers`): its signed until, the wrong tries of all \
+         askers left before it closes (the policy's cap, none counted yet), no code, link or words",
         |cx| {
             cx.concept("offers listing");
             let listed = alice.ok(cx, "offers")?;
             let entry = offer_entry(&listed, &offer)?;
-            if entry["state"] != "open" || entry["tries_left"] != 3 || !entry["until"].is_u64() {
+            let cap = ndn_invite::IntroPolicy::new().wrong_tries_max;
+            if entry["state"] != "open" || entry["tries_left"] != cap || !entry["until"].is_u64() {
                 return Err(format!(
-                    "alice's offer is not listed open with three tries: {entry}"
+                    "alice's offer is not listed open with all {cap} tries left: {entry}"
                 ));
             }
             no_code_in(&listed)?;

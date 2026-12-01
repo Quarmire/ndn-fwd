@@ -5,7 +5,8 @@
 //! step 3, mgmt-trust.md "Issued certificates").
 //!
 //! Topology: one root device of /de with its CA (member and guest by invite
-//! alone). The member is a key the harness holds, enrolled at the CA over the
+//! alone), its root kept where it unlocks without a secret (`--root-store
+//! file`), as `end-keys --yes` from a timer needs. The member is a key the harness holds, enrolled at the CA over the
 //! daemon's face socket by NDNCERT with an invite token, asking a 40-second
 //! validity (the CA grants the shorter of what is asked and its policy; no
 //! CLI asks a lifetime under a day, so this one enrolment is a fixture, as
@@ -96,8 +97,8 @@ fn enrol_short(
 pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.world.add("root", 1, NodeCfg::default());
     let root = sc.step(
-        &format!("init the root device of {NS} (member by invite alone)"),
-        |cx| init_root(cx, "root", NS, "desk", Enrolment::ByInvite),
+        &format!("init the root device of {NS} (member by invite alone; the root unlocks without a secret)"),
+        |cx| init_root_unattended(cx, "root", NS, "desk", Enrolment::ByInvite),
     )?;
     sc.step("start the root device's daemon with its CA", |cx| {
         let node = cx.w.node_mut("root");
