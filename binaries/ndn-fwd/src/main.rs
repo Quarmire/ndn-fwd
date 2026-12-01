@@ -1341,8 +1341,8 @@ async fn main() -> Result<()> {
     // a version signed by a CLI on this device (`revoke`, `recovery-kit`,
     // `recover`) at runtime; `security/identity-status` reports
     // `active_identity`.
-    let trust_admin = Arc::new(context_adopt::TrustAdmin::new(
-        context_adopt::TrustAdminParts {
+    let trust_admin = Arc::new(
+        context_adopt::TrustAdmin::new(context_adopt::TrustAdminParts {
             engine: engine.clone(),
             keyring: trust_keyring,
             pib_root: pib_root(&fwd_config),
@@ -1354,14 +1354,14 @@ async fn main() -> Result<()> {
             configured_identity: fwd_config.security.identity.clone(),
             cas: ca_states,
             context_sync,
-        },
-    )
-    .with_pairing(pairing::Pairings {
-        cas: ca_pairings,
-        #[cfg(feature = "quic")]
-        links: links.clone(),
-        cancel: cancel.child_token(),
-    }));
+        })
+        .with_pairing(pairing::Pairings {
+            cas: ca_pairings,
+            #[cfg(feature = "quic")]
+            links: links.clone(),
+            cancel: cancel.child_token(),
+        }),
+    );
     // The space groups local apps mark as followed are what the links tell
     // the relays this device uses (ndn-link.md §5.10).
     #[cfg(feature = "quic")]
