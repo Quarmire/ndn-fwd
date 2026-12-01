@@ -683,6 +683,40 @@ async fn heap_of(node: &Node, space: &Name) -> Result<Heap, HeapError> {
     }
 }
 
+/// Put into the node's certificate cache the certificates of `key` (a key or certificate
+/// name) that the CA of the key's namespace recorded as issued, when that CA's record is
+/// in this device's PIB. None held: nothing to add. `Err`: the record does not read.
+fn hold_issued_certificates(h: &Hosted, key: &Name) -> Result<(), String> {
+    let handle = h.node.handle();
+    let validator = handle.validator();
+    let key = ndn_security::cert_name::key_name_of(key);
+    let namespace = validator.keyring().context_for(&key).namespace().clone();
+    if namespace.is_empty() {
+        return Ok(());
+    }
+    let dir = ndn_cert::ca_dir(&h.host.pib_root, &namespace);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let record = ndn_cert::FileCaStore::open(&dir)
+        .and_then(|store| ndn_cert::CaStore::load(&store))
+        .map_err(|e| {
+            format!(
+                "the CA record of {namespace} at {} does not read: {e}; repair or restore \
+                 the PIB, then make the cut again",
+                dir.display()
+            )
+        })?;
+    for (_, wire) in &record.issued {
+        if let Some(cert) = ndn_cert::ca::deserialize_cert(wire)
+            && cert.key_name() == key
+        {
+            validator.cert_cache().insert_unverified(cert);
+        }
+    }
+    Ok(())
+}
+
 async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
     let usage = |s: &str| Ok(Verb::Usage(s.to_owned()));
     let name = |s: &str| {
@@ -1042,6 +1076,13 @@ async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
                 upto,
                 tips,
             };
+            // A cut binds the key's public key: the one its kept entries name, else the one
+            // its certificate held here names. A key that wrote nothing this node holds has
+            // no certificate in the node's cache; on the device of its namespace's CA (where
+            // `ndn-fwd end-keys` runs) the CA's record in the PIB holds what it issued.
+            if let Err(why) = hold_issued_certificates(h, &key) {
+                return Ok(Verb::Usage(why));
+            }
             let proposal = h.node.revocation_cut(&key, &bound)?;
             let mut cut_file = CutFile::new(proposal.cut);
             cut_file.held_before = held_before.map(|t| t.0);
