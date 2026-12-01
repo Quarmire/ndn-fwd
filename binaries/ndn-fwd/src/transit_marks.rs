@@ -70,6 +70,7 @@ impl Marked {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct TransitMarks {
     inner: Arc<Inner>,
 }

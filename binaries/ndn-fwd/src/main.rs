@@ -69,6 +69,7 @@ mod monitors;
 mod node_identity_cmd;
 mod onboard;
 mod own_certs;
+mod pairing;
 mod pib_vault;
 // The forwarder's own names: this device's names, for ForwardingHints.
 mod producer_region;
@@ -210,6 +211,23 @@ USAGE:
   ndn-fwd enroll --status [-c <config>]   this node's requests for an admin's
                                           approval: pending, issued, denied (and
                                           why), expired
+  ndn-fwd pair [--role member|guest] [--device <name>] [--ttl <minutes>]
+               [--ca <namespace>] [-c <config>]
+                                          on the CA's device: make a pairing
+                                          code (one use, 5 minutes unless
+                                          --ttl, 1 to 60); prints the code, its
+                                          first contact (the namespace's relay,
+                                          else this device's address with a
+                                          pair-lan-only warning) and expiry
+  ndn-fwd pair list | withdraw <id> [--ca <namespace>] [-c <config>]
+                                          the CA's pairing codes; end one now
+  ndn-fwd pair <code> [--device <name>] [-c <config>]
+                                          on the new device: pair by the code;
+                                          shows six digits to compare with
+                                          `ndn-fwd approvals list` on the CA's
+                                          device, and waits for the approval
+                                          there; a refusal prints its code and
+                                          what to do
   ndn-fwd approvals list [-c <config>]
   ndn-fwd approvals approve <request-id | code> [-c <config>]
   ndn-fwd approvals deny <request-id | code> [--reason <text>] [-c <config>]
@@ -1216,6 +1234,8 @@ async fn main() -> Result<()> {
     let mut ca_invites = Vec::new();
     let mut ca_issued = Vec::new();
     let mut ca_hosts = Vec::with_capacity(prepared_cas.len());
+    // Each CA's pairing codes (`ndn-fwd pair`, mgmt `ca/pair-*`).
+    let mut ca_pairings = Vec::with_capacity(prepared_cas.len());
     for prepared in prepared_cas {
         // Told of every request opened or decided from its first one.
         if let Some(approvals) = prepared.approvals() {
@@ -1231,6 +1251,8 @@ async fn main() -> Result<()> {
             ));
         ca_invites.push(prepared.invites().clone());
         let issuer = prepared.invites().issuer().clone();
+        let (pairing_prefix, pairing_namespace) =
+            (issuer.ca_prefix.clone(), issuer.namespace.clone());
         let host = prepared
             .start(&engine, cancel.child_token())
             .map_err(|r| ca::refused(&r))?;
@@ -1248,6 +1270,11 @@ async fn main() -> Result<()> {
             issuer.namespace,
         ));
         ca_states.push(Arc::clone(host.state()));
+        ca_pairings.push(pairing::CaPairing {
+            prefix: pairing_prefix,
+            namespace: pairing_namespace,
+            pairing: host.pairing().clone(),
+        });
         ca_hosts.push(host);
     }
     // Revocation of an issued certificate is judged also against the trust
@@ -1294,6 +1321,10 @@ async fn main() -> Result<()> {
     #[cfg(feature = "quic")]
     if let Some(links) = &links {
         link_events::spawn(Arc::clone(links), events.links_sink(), cancel.child_token());
+        // An open pairing code's record crosses an introduction link to a
+        // joiner that dialled this device directly (a code made on its
+        // network).
+        pairing::give_links(links, &ca_pairings);
     }
 
     // On a namespace's root device whose root key is still plaintext in the
@@ -1324,7 +1355,13 @@ async fn main() -> Result<()> {
             cas: ca_states,
             context_sync,
         },
-    ));
+    )
+    .with_pairing(pairing::Pairings {
+        cas: ca_pairings,
+        #[cfg(feature = "quic")]
+        links: links.clone(),
+        cancel: cancel.child_token(),
+    }));
     // The space groups local apps mark as followed are what the links tell
     // the relays this device uses (ndn-link.md §5.10).
     #[cfg(feature = "quic")]

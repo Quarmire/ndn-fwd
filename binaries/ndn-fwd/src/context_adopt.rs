@@ -45,6 +45,9 @@ pub(crate) struct TrustAdmin {
     /// The namespaces local apps asked to carry in transit; never the
     /// keyring.
     pub(crate) transit: TransitMarks,
+    /// Its CAs' pairing codes and the links a pairing dials over
+    /// ([`crate::pairing`]).
+    pub(crate) pairing: crate::pairing::Pairings,
 }
 
 /// What the daemon builds its [`TrustAdmin`] from.
@@ -234,7 +237,14 @@ impl TrustAdmin {
             }),
             pib_root,
             signing,
+            pairing: crate::pairing::Pairings::default(),
         }
+    }
+
+    /// The daemon's pairing codes and the links its joins dial over.
+    pub(crate) fn with_pairing(mut self, pairing: crate::pairing::Pairings) -> Self {
+        self.pairing = pairing;
+        self
     }
 }
 
@@ -259,6 +269,44 @@ impl ndn_mgmt::TrustAdminMgmtBackend for TrustAdmin {
         &self,
     ) -> Result<Vec<ndn_cert::OutgoingRequest>, ndn_mgmt::TrustRefusal> {
         crate::enroll::enroll_status(self)
+    }
+
+    async fn pair(
+        &self,
+        request: ndn_cert::PairJoinRequest,
+    ) -> Result<ndn_cert::report::PairOutcome, ndn_mgmt::TrustRefusal> {
+        crate::pairing::pair(self, request).await
+    }
+
+    async fn pair_make(
+        &self,
+        ca: Option<ndn_packet::Name>,
+        request: ndn_cert::PairCodeRequest,
+        operator: String,
+    ) -> Result<ndn_cert::MadePairCode, ndn_mgmt::TrustRefusal> {
+        crate::pairing::make(
+            &self.pairing.cas,
+            ca.as_ref(),
+            &request,
+            &operator,
+            self.pairing.own_hint(),
+        )
+        .await
+    }
+
+    fn pair_list(
+        &self,
+        ca: Option<&ndn_packet::Name>,
+    ) -> Result<Vec<ndn_cert::CaInviteListing>, ndn_mgmt::TrustRefusal> {
+        crate::pairing::list(&self.pairing.cas, ca)
+    }
+
+    fn pair_withdraw(
+        &self,
+        ca: Option<&ndn_packet::Name>,
+        id: &str,
+    ) -> Result<ndn_cert::InviteEntry, ndn_mgmt::TrustRefusal> {
+        crate::pairing::withdraw(&self.pairing.cas, ca, id)
     }
 
     async fn refresh_contexts(

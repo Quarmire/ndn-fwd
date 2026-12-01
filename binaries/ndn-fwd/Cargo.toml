@@ -108,7 +108,11 @@ ndn-face-bluetooth = { workspace = true, optional = true }
 ndn-face-afxdp  = { workspace = true, optional = true }
 ndn-face-webtransport = { workspace = true, optional = true }
 ndn-face-quic         = { workspace = true, optional = true }
-ndn-link              = { workspace = true, optional = true, features = ["engine"] }
+# `introductions`: `LinkHints`, over which `ndn-fwd pair <code>` dials a
+# pairing code's first contact (pairing.rs).
+ndn-link              = { workspace = true, optional = true, features = ["engine", "introductions"] }
+# The pairing code's types (this device's link hint in a code's record).
+ndn-invite            = { workspace = true }
 ndn-acme              = { workspace = true, optional = true }
 rustls-pemfile        = { workspace = true, optional = true }
 sha2                  = { version = "0.10", optional = true }

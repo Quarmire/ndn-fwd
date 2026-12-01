@@ -70,7 +70,7 @@ pub(crate) async fn prepare_all(cas: &[CaTomlConfig], pib_root: &Path) -> Result
             .map_err(|r| refused(&r))
             .with_context(about)?;
         prepared.push(
-            PreparedCa::prepare(host, &contexts, None)
+            PreparedCa::prepare(host, Arc::new(contexts.clone()), None)
                 .await
                 .map_err(|r| refused(&r))
                 .with_context(about)?,

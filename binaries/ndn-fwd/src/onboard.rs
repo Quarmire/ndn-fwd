@@ -9,7 +9,7 @@
 //! forwarders are configured separately.
 //!
 //! These are early-exit subcommands: when `args[1]` is `init`, `adopt`,
-//! `enroll`, `renew`, `revoke`, `readmit`, `status`, `end-keys`, `context`,
+//! `enroll`, `pair`, `renew`, `revoke`, `readmit`, `status`, `end-keys`, `context`,
 //! `schema` ([`crate::schema_cmd`]), `root-key`, `recovery-kit`, `recover` or
 //! `recertify`, the
 //! daemon does not start. They act on the node's PIB directory
@@ -50,6 +50,10 @@
 //! - `approvals list | approve | deny` decides requests for an admin's
 //!   approval, on the CA host or on an admin device (see
 //!   [`crate::approvals`]).
+//! - `pair` makes, lists and withdraws pairing codes at the running daemon's
+//!   namespace CA, and `pair <code>` pairs this device by one: it shows
+//!   the six digits to compare with the CA's device and waits for the
+//!   person's approval there (see [`crate::pairing`]).
 //! - `renew` asks the running daemon to renew, now, every certificate the
 //!   namespace CA issued to its keys — the same key, re-certified on proof
 //!   of the current certificate, no invite (see [`crate::renewal`]).
@@ -109,6 +113,7 @@ pub async fn maybe_run() -> Option<Result<()>> {
         "approvals" => Some(crate::approvals::run(&args[2..]).await),
         "adopt" => Some(run_adopt(&args[2..]).await),
         "enroll" => Some(run_enroll(&args[2..]).await),
+        "pair" => Some(crate::pairing::run(&args[2..]).await),
         "revoke" => Some(crate::revoke::run(&args[2..]).await),
         "readmit" => Some(crate::readmit::run(&args[2..]).await),
         "renew" => Some(run_renew(&args[2..]).await),
@@ -135,6 +140,8 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--pib",
     "-c",
     "--config",
+    "--ttl",
+    "--ca",
     "--root-store",
     "--passphrase-file",
     "--pin-file",
@@ -215,6 +222,17 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
             repeatable: &[],
             switches: &["--force", "--status"],
             positionals: 1,
+        },
+    ),
+    (
+        "pair",
+        None,
+        ArgSpec {
+            values: &["--device", "--role", "--ttl", "--ca", "-c", "--config"],
+            repeatable: &[],
+            switches: &[],
+            // `list`, `withdraw <id>`, or a code: its words, typed as read.
+            positionals: usize::MAX,
         },
     ),
     (
