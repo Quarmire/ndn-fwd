@@ -355,6 +355,9 @@ fn ending_fact(key: &ndn_cert::EndingKey) -> EndingFact {
             "replaced by {by} at {}: its data stays accepted until it is ended",
             format_when(*enrolled)
         ),
+        ndn_cert::Ending::CaRevoked => "revoked at the CA only: the CA no longer serves its \
+             certificate, but its data stays accepted until it is ended"
+            .to_owned(),
     };
     EndingFact {
         key: key.key.to_string(),

@@ -60,7 +60,7 @@ fn purpose_text(purpose: &SecretPurpose) -> String {
                     format!("Re-admitting packets of the revoked key {key}")
                 }
                 VersionChange::EndKeys { namespace } => {
-                    format!("Ending the lapsed and replaced keys of {namespace}")
+                    format!("Ending the keys to end of {namespace}")
                 }
                 VersionChange::DataRequiresCut { namespace } => {
                     format!("Setting which roles of {namespace} need a cut for Data")
@@ -202,6 +202,10 @@ pub(crate) fn ending_text(key: &ndn_cert::EndingKey) -> String {
             "{} (replaced by {by} at {})",
             key.key,
             format_when(*enrolled)
+        ),
+        ndn_cert::Ending::CaRevoked => format!(
+            "{} (revoked at the CA only: its data stays accepted until it is ended)",
+            key.key
         ),
     }
 }

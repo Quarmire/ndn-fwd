@@ -678,9 +678,9 @@ fn draw_prefix(f: &mut Frame, app: &App, ns: &str, area: Rect) {
                         let (name_style, state_style) = match m.state {
                             DeviceState::Valid { .. } => (bold(), Style::new()),
                             DeviceState::Renewing { .. } => (bold(), Style::new().fg(WARN)),
-                            DeviceState::KeyToEnd { .. } | DeviceState::Replaced { .. } => {
-                                (bold(), Style::new().fg(BAD))
-                            }
+                            DeviceState::KeyToEnd { .. }
+                            | DeviceState::CaRevoked { .. }
+                            | DeviceState::Replaced { .. } => (bold(), Style::new().fg(BAD)),
                             DeviceState::Lapsed { .. } => (dim(), dim()),
                             DeviceState::Revoked { .. } => (dim(), Style::new().fg(BAD)),
                         };

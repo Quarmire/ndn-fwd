@@ -253,7 +253,9 @@ pub fn device_state(state: &DeviceState) -> String {
         DeviceState::Replaced { enrolled, .. } => {
             format!("replaced by a newer key since {}", day(*enrolled))
         }
-        DeviceState::Revoked { by: RevokedBy::Ca } => "removed".to_owned(),
+        DeviceState::CaRevoked { .. } => {
+            "revoked at the CA only: its data stays accepted until the key is ended".to_owned()
+        }
         DeviceState::Revoked {
             by: RevokedBy::Version { version },
         } => format!("removed in version {version}"),

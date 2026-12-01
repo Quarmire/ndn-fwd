@@ -85,7 +85,9 @@ fn issued(device: &str, revoked: bool) -> IssuedEntry {
     issued_in(
         device,
         if revoked {
-            DeviceState::Revoked { by: RevokedBy::Ca }
+            DeviceState::Revoked {
+                by: RevokedBy::Version { version: 2 },
+            }
         } else {
             DeviceState::Valid {
                 until: 1_798_761_600_000,
@@ -651,6 +653,7 @@ fn members_show_each_state_in_the_listing_order() {
                 held_before: at,
             },
         ),
+        issued_in("ted", DeviceState::CaRevoked { held_before: at }),
         issued_in(
             "wes",
             DeviceState::Replaced {
@@ -690,6 +693,9 @@ fn members_show_each_state_in_the_listing_order() {
         "key to end since 3 Jan 2027, by this device's clock"
     );
     assert!(words::device_state(&listed[1].state).contains("renewal due"));
+    // The CA's record alone never reads as removed: its Data is accepted.
+    let ca_only = words::device_state(&listed[3].state);
+    assert!(!ca_only.contains("removed") && ca_only.contains("until the key is ended"));
 }
 
 /// Invites marks pairing codes from `pairing`, and never shows the
