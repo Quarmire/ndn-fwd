@@ -219,8 +219,9 @@ USAGE:
                                           first contact (the namespace's relay,
                                           else this device's address with a
                                           pair-lan-only warning) and expiry
-  ndn-fwd pair list | withdraw <id> [--ca <namespace>] [-c <config>]
-                                          the CA's pairing codes; end one now
+                                          (the code is an invite: `ndn-fwd-tokens
+                                          list` lists it, `ndn-fwd-tokens
+                                          withdraw <id>` ends it now)
   ndn-fwd pair <code> [--device <name>] [-c <config>]
                                           on the new device: pair by the code;
                                           shows six digits to compare with

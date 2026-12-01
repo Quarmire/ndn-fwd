@@ -294,21 +294,6 @@ impl ndn_mgmt::TrustAdminMgmtBackend for TrustAdmin {
         .await
     }
 
-    fn pair_list(
-        &self,
-        ca: Option<&ndn_packet::Name>,
-    ) -> Result<Vec<ndn_cert::CaInviteListing>, ndn_mgmt::TrustRefusal> {
-        crate::pairing::list(&self.pairing.cas, ca)
-    }
-
-    fn pair_withdraw(
-        &self,
-        ca: Option<&ndn_packet::Name>,
-        id: &str,
-    ) -> Result<ndn_cert::InviteEntry, ndn_mgmt::TrustRefusal> {
-        crate::pairing::withdraw(&self.pairing.cas, ca, id)
-    }
-
     async fn refresh_contexts(
         &self,
         namespace: Option<ndn_packet::Name>,

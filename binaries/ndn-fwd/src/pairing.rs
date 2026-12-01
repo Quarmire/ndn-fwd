@@ -1,9 +1,11 @@
 //! Pairing a device by a short code (`ndn-rs/docs/specs/pairing.md`):
 //! `ndn-fwd pair [--role member|guest] [--device <name>] [--ttl <minutes>]
-//! [--ca <namespace>]`, `ndn-fwd pair list`, `ndn-fwd pair withdraw <id>`
-//! on the device running the namespace's CA, and `ndn-fwd pair <code>
-//! [--device <name>]` on the device that joins; the daemon's side of the
-//! mgmt verbs `ca/pair-make|pair-list|pair-withdraw` and `security/pair`.
+//! [--ca <namespace>]` on the device running the namespace's CA, and
+//! `ndn-fwd pair <code> [--device <name>]` on the device that joins; the
+//! daemon's side of the mgmt verbs `ca/pair-make` and `security/pair`. A
+//! made code is a CA invite: `ndn-fwd-tokens list` lists it and
+//! `ndn-fwd-tokens withdraw <id>` ends it (`ca/invite-list`,
+//! `ca/invite-withdraw`).
 //!
 //! The CA side is [`ndn_namespace::pair::ca::Pairing`] of each running
 //! [`ndn_namespace::ca_host::CaHost`]; the daemon gives its links the open
@@ -180,34 +182,6 @@ pub(crate) async fn make(
         mode: made.mode.as_str().to_owned(),
         warnings: made.warnings,
     })
-}
-
-/// `ca/pair-list`: the codes of the CA named, or of every CA.
-pub(crate) fn list(
-    cas: &[CaPairing],
-    ca: Option<&Name>,
-) -> Result<Vec<CaInviteListing>, TrustRefusal> {
-    let chosen: Vec<&CaPairing> = match ca {
-        None if !cas.is_empty() => cas.iter().collect(),
-        _ => vec![select(cas, ca)?],
-    };
-    Ok(chosen
-        .into_iter()
-        .map(|c| CaInviteListing {
-            ca: c.prefix.to_string(),
-            namespace: c.namespace.to_string(),
-            invites: c.pairing.list(),
-        })
-        .collect())
-}
-
-/// `ca/pair-withdraw`: withdraw the code `id`.
-pub(crate) fn withdraw(
-    cas: &[CaPairing],
-    ca: Option<&Name>,
-    id: &str,
-) -> Result<InviteEntry, TrustRefusal> {
-    select(cas, ca)?.pairing.withdraw(id)
 }
 
 /// `security/pair`: pair this daemon by `request.code`. A code that does
@@ -408,29 +382,18 @@ impl ndn_namespace::pair::join::PairLinks for DaemonPairLinks {
 pub(crate) enum Command {
     /// Make a code (the CA's device).
     Make,
-    /// List the codes (the CA's device).
-    List,
-    /// Withdraw the code with this id (the CA's device).
-    Withdraw(String),
     /// Pair this device by the code (its words joined as typed).
     Join(String),
 }
 
 const USAGE: &str = "usage: ndn-fwd pair [--role member|guest] [--device <name>] [--ttl \
-                     <minutes>] [--ca <namespace>] | pair list | pair withdraw <id> | pair \
-                     <code> [--device <name>] [-c <config>]";
+                     <minutes>] [--ca <namespace>] | pair <code> [--device <name>] [-c \
+                     <config>]";
 
 impl Command {
     pub(crate) fn of(words: &[&str]) -> std::result::Result<Self, String> {
         match words {
             [] => Ok(Self::Make),
-            ["list"] => Ok(Self::List),
-            ["withdraw", id] => Ok(Self::Withdraw((*id).to_owned())),
-            ["list", ..] => Err(format!("`ndn-fwd pair list` takes no argument; {USAGE}")),
-            ["withdraw", ..] => Err(format!(
-                "`ndn-fwd pair withdraw` takes one code id (`ndn-fwd pair list` shows them); \
-                 {USAGE}"
-            )),
             code => Ok(Self::Join(code.join(" "))),
         }
     }
@@ -459,8 +422,6 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     let positional = crate::onboard::positionals(args);
     match Command::of(&positional).map_err(|e| anyhow!(e))? {
         Command::Make => run_make(args).await,
-        Command::List => run_list(args).await,
-        Command::Withdraw(id) => run_withdraw(args, &id).await,
         Command::Join(code) => run_join(args, &code).await,
     }
 }
@@ -563,58 +524,9 @@ async fn run_make(args: &[String]) -> Result<()> {
     println!("# compare them with `ndn-fwd approvals list` here and approve only when they");
     println!("# match: `ndn-fwd approvals approve <digits>`. The code works once, until it");
     println!(
-        "# expires; `ndn-fwd pair withdraw {}` ends it now.",
+        "# expires; `ndn-fwd-tokens withdraw {}` ends it now.",
         made.id
     );
-    Ok(())
-}
-
-async fn run_list(args: &[String]) -> Result<()> {
-    let ca = ca_flag(args)?;
-    let (client, socket) = crate::onboard::daemon(args, "pair list").await?;
-    let listings = client
-        .ca_pair_list(ca.as_ref())
-        .await
-        .map_err(|e| refused("pair list", &socket, e))?;
-    println!("# ndn-fwd pair list (by the running daemon at {socket})");
-    for listing in &listings {
-        println!("# {} ({})", listing.namespace, listing.ca);
-        if listing.invites.is_empty() {
-            println!("# no pairing code");
-        }
-        for entry in &listing.invites {
-            println!();
-            println!("id       = {}", entry.id);
-            println!("state    = {}", entry.info.state.as_str());
-            if let Some(role) = &entry.info.role {
-                println!("role     = {role}");
-            }
-            if let Some(device) = &entry.info.device {
-                println!("device   = {device}");
-            }
-            if let Some(until) = entry.info.expires_secs {
-                println!("expires  = {}", ndn_cert::approval::iso_secs(until));
-            }
-            println!("made_by  = {}", entry.info.created_by);
-            if let Some(used) = &entry.info.redeemed_for {
-                println!("used_by  = {used}");
-            }
-        }
-    }
-    Ok(())
-}
-
-async fn run_withdraw(args: &[String], id: &str) -> Result<()> {
-    let ca = ca_flag(args)?;
-    let (client, socket) = crate::onboard::daemon(args, "pair withdraw").await?;
-    let entry = client
-        .ca_pair_withdraw(ca.as_ref(), id)
-        .await
-        .map_err(|e| refused("pair withdraw", &socket, e))?;
-    println!("# ndn-fwd pair withdraw (by the running daemon at {socket})");
-    println!("id       = {}", entry.id);
-    println!("state    = {}", entry.info.state.as_str());
-    println!("# The code's record now answers that it was withdrawn.");
     Ok(())
 }
 
@@ -722,18 +634,12 @@ mod tests {
 
     use super::*;
 
-    /// The command a `ndn-fwd pair` line names: no word makes a code, `list`
-    /// and `withdraw <id>` manage them, and anything else is a code to pair
-    /// by, its words joined as typed.
+    /// The command a `ndn-fwd pair` line names: no word makes a code, and
+    /// anything else is a code to pair by, its words joined as typed (codes
+    /// are listed and withdrawn as invites, by `ndn-fwd-tokens`).
     #[test]
     fn the_words_after_pair_name_the_command() {
         assert_eq!(Command::of(&[]), Ok(Command::Make));
-        assert_eq!(Command::of(&["list"]), Ok(Command::List));
-        assert_eq!(
-            Command::of(&["withdraw", "c1"]),
-            Ok(Command::Withdraw("c1".into()))
-        );
-        assert!(Command::of(&["withdraw"]).is_err());
         assert_eq!(
             Command::of(&["/home/CA", "192.0.2.1:6367", "abandon", "ability"]),
             Ok(Command::Join(
@@ -802,7 +708,7 @@ mod tests {
     /// A running namespace CA makes a code over the daemon's backend: with no
     /// relay advertised and no address of its own it refuses
     /// (`pair-no-contact`); with its own address the code carries it, with
-    /// `pair-lan-only`; the code is listed and withdrawn by its id.
+    /// `pair-lan-only`; the code is listed and withdrawn as a CA invite.
     #[tokio::test]
     async fn a_running_ca_makes_lists_and_withdraws_codes() {
         let dir = tempfile::tempdir().unwrap();
@@ -866,27 +772,19 @@ mod tests {
             [code::PAIR_LAN_ONLY.code]
         );
 
-        let listed = list(&cas, None).expect("listed");
+        // Listed and withdrawn as the CA invite it is.
+        let listed = host.invites().list();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].invites.len(), 1);
-        assert_eq!(listed[0].invites[0].id, made.id);
-        let other: Name = "/home/alice".parse().unwrap();
-        assert_eq!(
-            list(&cas, Some(&other)).expect_err("no such CA").code,
-            code::INVITE_CA_UNKNOWN.code
-        );
-
-        let gone = withdraw(&cas, None, &made.id).expect("withdrawn");
+        assert_eq!(listed[0].id, made.id);
+        assert!(listed[0].info.pairing.is_some(), "marked as a pairing code");
+        let gone = host.invites().withdraw(&made.id).expect("withdrawn");
         assert_eq!(gone.id, made.id);
         assert_eq!(
-            withdraw(&cas, None, &made.id)
+            host.invites()
+                .withdraw(&made.id)
                 .expect_err("withdrawn already")
                 .code,
             code::INVITE_ALREADY_WITHDRAWN.code
-        );
-        assert_eq!(
-            withdraw(&cas, None, "nope").expect_err("no such code").code,
-            code::PAIR_UNKNOWN.code
         );
         assert_eq!(
             make(&[], None, &request, "uid 1000 (bob)", None)

@@ -1007,6 +1007,12 @@ fn invite_phrase(w: &W<'_>) -> Option<String> {
             w.or("requested", "that trusted prefix"),
             w.wrap("namespaces", "; it runs those of ", "")
         ),
+        "devices-context-unreadable" => format!(
+            "the newest version of {} this device keeps cannot be read{}, so its devices are \
+             not listed from an older one: repair or restore that file",
+            w.or("namespace", "the trusted prefix"),
+            w.wrap("file", " (", ")")
+        ),
         _ => return None,
     };
     Some(s)
@@ -1223,10 +1229,6 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
              role need an invite and an admin's approval and publish a new version"
         ),
         "pair-no-namespace" => "a demo certificate authority makes no pairing codes".to_owned(),
-        "pair-unknown" => format!(
-            "the certificate authority holds no pairing code{}",
-            w.wrap("id", " ", "")
-        ),
         "pair-not-a-pairing-code" => format!(
             "this code names {}, not a certificate authority: it is an invitation to join, not \
              a pairing code",
