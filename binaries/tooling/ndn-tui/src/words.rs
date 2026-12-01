@@ -1989,6 +1989,10 @@ fn link_phrase(w: &W<'_>) -> Option<String> {
             "the rules of {ns} do not let {} relay",
             w.a_role("role", "this relay's role")
         ),
+        "enrollment-ca-no-open-code" => format!(
+            "this device runs {ns}'s certificate authority but has no pairing code open; make a \
+             pairing code on it, or join over a relay of {ns}"
+        ),
         "enrollment-no-certificate" => format!("this relay has not joined {ns}"),
         "enrollment-no-namespace" => "this relay follows no trusted prefix".to_owned(),
 
