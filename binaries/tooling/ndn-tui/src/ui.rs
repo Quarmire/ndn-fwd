@@ -641,6 +641,12 @@ fn draw_prefix(f: &mut Frame, app: &App, ns: &str, area: Rect) {
                             ),
                             Span::raw(format!(" {who} asks to join as {}", words::a_role(&r.role))),
                             Span::styled(format!(" · expires {}", relative(r.expires_secs)), dim()),
+                            Span::styled(
+                                invite_note(r)
+                                    .map(|n| format!(" · {n}"))
+                                    .unwrap_or_default(),
+                                dim(),
+                            ),
                         ];
                         if app.details {
                             spans.push(Span::styled(
@@ -1245,6 +1251,20 @@ pub fn spread(code: &str) -> String {
         .join("   ")
 }
 
+/// Which invite a request used, and the device name it suggested when the
+/// device chose another; `None` when it used none.
+fn invite_note(row: &ndn_mgmt_wire::PendingApproval) -> Option<String> {
+    if row.invite_id.is_empty() {
+        return None;
+    }
+    let suggested = if row.suggested_device.is_empty() || row.suggested_device == row.device {
+        String::new()
+    } else {
+        format!(" (made for \"{}\")", row.suggested_device)
+    };
+    Some(format!("It used invite {}{suggested}.", row.invite_id))
+}
+
 fn field(label: &str, value: String, focus: bool) -> Line<'static> {
     let style = if focus {
         Style::new().fg(Color::Black).bg(ACCENT)
@@ -1285,6 +1305,7 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
                     row.namespace,
                     words::a_role(&row.role)
                 )),
+                Line::from(invite_note(row).unwrap_or_else(|| "It used no invite.".to_owned())),
                 Line::from(""),
                 Line::from(format!("Check that {who} shows the same code:")),
                 Line::from(""),
@@ -1308,7 +1329,7 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(Span::styled("a approve · n deny… · Esc later", bold())),
             ];
-            dialog(f, "Approve a device", Text::from(text), width, 15);
+            dialog(f, "Approve a device", Text::from(text), width, 17);
         }
         Modal::Deny { row, reason } => {
             let text = vec![

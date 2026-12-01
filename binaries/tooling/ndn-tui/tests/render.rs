@@ -57,6 +57,8 @@ fn pending() -> PendingApproval {
         expires_secs: 4_000_000_000,
         approver: String::new(),
         reason: String::new(),
+        invite_id: String::new(),
+        suggested_device: String::new(),
     }
 }
 
@@ -74,6 +76,7 @@ fn invite_entry(id: &str, state: InviteState) -> InviteEntry {
             ended_secs: None,
             redeemed_for: None,
             pairing: None,
+            approval_only: false,
         },
     }
 }
@@ -291,6 +294,26 @@ fn verification_codes_are_never_cut() {
         );
         app.screen = Screen::Prefixes;
     }
+}
+
+/// The approval dialog says which invite the request used, and the device
+/// name the invite was made for when the device chose another.
+#[test]
+fn the_approval_shows_the_invite_it_used() {
+    let mut app = app();
+    app.modal = Some(Modal::Approve(PendingApproval {
+        invite_id: "0a1b2c3d".into(),
+        suggested_device: "pixel".into(),
+        ..pending()
+    }));
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("0a1b2c3d") && screen.contains("pixel"),
+        "{screen}"
+    );
+    app.modal = Some(Modal::Approve(pending()));
+    let screen = render(&app, 120, 40);
+    assert!(screen.contains("It used no invite."), "{screen}");
 }
 
 #[test]

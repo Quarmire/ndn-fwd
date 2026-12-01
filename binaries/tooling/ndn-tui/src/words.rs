@@ -569,6 +569,9 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
             w.error()
         ),
         "enroll-busy" => format!("another join of {ns} is under way: wait for it"),
+        "ca-busy" => "the certificate authority is holding as many enrolment sessions as it \
+                      keeps: try again in a minute"
+            .to_owned(),
         "identity-invalid" => format!(
             "{} is not a device name of the form <prefix>/<role>/<device> in {ns}",
             w.named("identity", "the name")
@@ -957,7 +960,8 @@ fn invite_phrase(w: &W<'_>) -> Option<String> {
                 .unwrap_or_else(|| "that".to_owned())
         ),
         "invite-role-needs-approval" => format!(
-            "in {ns}, {} is added only with an approval, never with an invite",
+            "a pairing code adds only a member or a guest to {ns}, never {}: make an invite of \
+             that role instead (an admin still approves the device)",
             w.a_role("role", "a device of this role")
         ),
         "invite-expiry-invalid" => format!(
@@ -991,6 +995,9 @@ fn invite_phrase(w: &W<'_>) -> Option<String> {
         "invite-withdrawn" => "this invite was withdrawn".to_owned(),
         "invite-expired" => "this invite expired".to_owned(),
         "invite-out-of-scope" => "the name asked for is outside what this invite allows".to_owned(),
+        "invite-needs-approval" => {
+            "this invite adds a device only with an admin's approval, never by itself".to_owned()
+        }
 
         "issued-no-ca" => {
             "this device runs no certificate authority, so it issued no certificates".to_owned()
@@ -2289,6 +2296,7 @@ mod tests {
         "invite-withdrawn",
         "invite-expired",
         "invite-out-of-scope",
+        "invite-needs-approval",
         "invite-not-recorded",
     ];
 

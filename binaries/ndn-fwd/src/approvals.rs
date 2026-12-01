@@ -158,6 +158,15 @@ async fn list(args: &[String]) -> Result<()> {
         if !row.role.is_empty() {
             println!("device    = {} {:?}", row.role, row.device);
         }
+        if !row.invite_id.is_empty() {
+            println!("invite    = {}", row.invite_id);
+        }
+        if !row.suggested_device.is_empty() {
+            println!(
+                "suggested = {:?}  # the device name the invite was made for",
+                row.suggested_device
+            );
+        }
         println!("key       = {}", row.key_name);
         println!(
             "created   = {}",

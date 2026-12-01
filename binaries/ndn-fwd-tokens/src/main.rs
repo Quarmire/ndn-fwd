@@ -4,12 +4,13 @@
 //! invite links (ASCII or SVG).
 //!
 //! The daemon makes every invite: a random one-time token scoped to
-//! `<namespace>/<role>` (a member or a guest — admin and relay (`node` role)
-//! certificates are never issued on an invite: they need an admin's
-//! approval), recorded durably by its CA before it is shown, and returned
-//! once with its `ndn-trust://invite` link (CA prefix, identity namespace,
-//! token, the namespace's expected fingerprint and, optionally, a suggested
-//! device name). The CA redeems it at once; nothing goes into the config.
+//! `<namespace>/<role>`, recorded durably by its CA before it is shown, and
+//! returned once with its `ndn-trust://invite` link (CA prefix, identity
+//! namespace, token, the namespace's expected fingerprint and, optionally,
+//! a suggested device name). A member or guest invite admits as the
+//! namespace's policy says; an admin or relay (`node`) invite is
+//! approval-only: it lets the device ask for that role, and an admin still
+//! approves the request. Nothing goes into the config.
 //!
 //! A daemon that runs several CAs needs `--namespace` to know whose invite
 //! to make or withdraw. Refusals come back as codes; this tool words them.
@@ -41,8 +42,8 @@ enum Cmd {
         /// runs several CAs).
         #[arg(long)]
         namespace: Option<String>,
-        /// Role the invite admits: `member` (default) or `guest`. Admins and
-        /// relays (`node`) enroll on an admin's approval instead.
+        /// Role the invite admits: `member` (default), `guest`, or `admin` /
+        /// `node` (approval-only: an admin still approves the device).
         #[arg(long, default_value = "member")]
         role: String,
         /// How long the invite can be redeemed: seconds, or `90m`, `12h`,
@@ -251,19 +252,10 @@ fn words(refusal: &TrustRefusal) -> String {
             p("requested"),
             p("namespaces")
         ),
-        c if c == code::INVITE_ROLE_UNKNOWN.code => {
-            format!("--role {}: not a role; use member or guest", p("role"))
-        }
-        c if c == code::INVITE_ROLE_NEEDS_APPROVAL.code => {
-            let role = p("role");
-            format!(
-                "--role {role}: an invite never admits a {role} device; {} certifies it only on \
-                 an admin's approval: on the new device run `ndn-fwd enroll <anchor link> --role \
-                 {role}` (anchor_uri from `ndn-fwd init`), then compare its verification code and \
-                 run `ndn-fwd approvals approve <code>` on an admin device",
-                p("namespace")
-            )
-        }
+        c if c == code::INVITE_ROLE_UNKNOWN.code => format!(
+            "--role {}: not a role; use admin, member, node or guest",
+            p("role")
+        ),
         c if c == code::INVITE_EXPIRY_INVALID.code => {
             "--ttl must be a positive duration (e.g. 3600, 90m, 12h, 7d)".to_owned()
         }
@@ -331,6 +323,12 @@ fn print_created(made: &CreatedInvite, domain: Option<&str>) -> Result<()> {
     if let Some(device) = &info.device {
         println!("device  = {device}  # suggested to the invitee");
     }
+    if info.approval_only {
+        println!(
+            "# approval-only: the device asks with this link, then an admin approves it \
+             (`ndn-fwd approvals approve <code>`)"
+        );
+    }
     Ok(())
 }
 
@@ -356,6 +354,9 @@ fn print_entry(entry: &InviteEntry) {
     println!("state   = {}", info.state.as_str());
     if let Some(role) = &info.role {
         println!("role    = {role}");
+    }
+    if info.approval_only {
+        println!("kind    = approval-only");
     }
     if let Some(scope) = &info.scope {
         println!("scope   = {scope}");
