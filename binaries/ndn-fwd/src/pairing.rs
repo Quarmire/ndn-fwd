@@ -372,14 +372,13 @@ impl ndn_namespace::pair::join::PairLinks for DaemonPairLinks {
         within: Duration,
     ) -> ndn_namespace::pair::join::Dialing<'a> {
         Box::pin(async move {
-            let device = relay
-                .device
-                .clone()
-                .unwrap_or_else(|| relay.namespace.clone().append("CA"));
+            // A relay by the device name its context lists; the CA's own device (a code made on
+            // one network) by the record's key alone: nothing names that device, and this device
+            // holds the namespace already, so it is identified by the certificates it shows.
             self.links
                 .dial_by_key(
                     ndn_face_quic::KeyFingerprint(relay.key),
-                    device,
+                    relay.device.clone(),
                     relay.addrs.clone(),
                     within,
                     vec![relay.namespace.clone()],
@@ -508,9 +507,9 @@ fn refused(what: &str, socket: &str, e: ndn_ipc::ForwarderError) -> anyhow::Erro
                 None => anyhow!("{what} refused by the daemon ({code}): {text}"),
             }
         }
-        ndn_ipc::ForwarderError::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => anyhow!(
-            "no answer from the daemon at {socket} ({what}); check its log and retry"
-        ),
+        ndn_ipc::ForwarderError::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+            anyhow!("no answer from the daemon at {socket} ({what}); check its log and retry")
+        }
         e => anyhow!("ask the daemon at {socket} ({what}): {e}"),
     }
 }
@@ -563,7 +562,10 @@ async fn run_make(args: &[String]) -> Result<()> {
     println!("# Type the code on the new device: `ndn-fwd pair <code>`. It shows six digits;");
     println!("# compare them with `ndn-fwd approvals list` here and approve only when they");
     println!("# match: `ndn-fwd approvals approve <digits>`. The code works once, until it");
-    println!("# expires; `ndn-fwd pair withdraw {}` ends it now.", made.id);
+    println!(
+        "# expires; `ndn-fwd pair withdraw {}` ends it now.",
+        made.id
+    );
     Ok(())
 }
 
@@ -734,7 +736,9 @@ mod tests {
         assert!(Command::of(&["withdraw"]).is_err());
         assert_eq!(
             Command::of(&["/home/CA", "192.0.2.1:6367", "abandon", "ability"]),
-            Ok(Command::Join("/home/CA 192.0.2.1:6367 abandon ability".into()))
+            Ok(Command::Join(
+                "/home/CA 192.0.2.1:6367 abandon ability".into()
+            ))
         );
     }
 
@@ -770,7 +774,10 @@ mod tests {
         };
         let lines = made_lines(&made);
         assert!(lines.contains(&"code     = /home/CA 192.168.1.2:6367 abandon ability".to_owned()));
-        assert!(lines.iter().any(|l| l.starts_with("expires  = 2027")), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.starts_with("expires  = 2027")),
+            "{lines:?}"
+        );
         assert!(
             lines
                 .iter()
@@ -841,20 +848,21 @@ mod tests {
         assert_eq!(refused.code, code::PAIR_NO_CONTACT.code);
 
         let own = own_hint_at("192.168.1.2:6367".parse().unwrap());
-        let made = make(
-            &cas,
-            Some(&ns),
-            &request,
-            "uid 1000 (bob)",
-            Some(own),
-        )
-        .await
-        .expect("a code is made");
-        assert!(made.code.starts_with("/home/bob/CA 192.168.1.2:6367 "), "{}", made.code);
+        let made = make(&cas, Some(&ns), &request, "uid 1000 (bob)", Some(own))
+            .await
+            .expect("a code is made");
+        assert!(
+            made.code.starts_with("/home/bob/CA 192.168.1.2:6367 "),
+            "{}",
+            made.code
+        );
         assert_eq!(made.role, "member");
         assert_eq!(made.mode, "token-then-approval");
         assert_eq!(
-            made.warnings.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(),
+            made.warnings
+                .iter()
+                .map(|w| w.code.as_str())
+                .collect::<Vec<_>>(),
             [code::PAIR_LAN_ONLY.code]
         );
 
@@ -871,7 +879,9 @@ mod tests {
         let gone = withdraw(&cas, None, &made.id).expect("withdrawn");
         assert_eq!(gone.id, made.id);
         assert_eq!(
-            withdraw(&cas, None, &made.id).expect_err("withdrawn already").code,
+            withdraw(&cas, None, &made.id)
+                .expect_err("withdrawn already")
+                .code,
             code::INVITE_ALREADY_WITHDRAWN.code
         );
         assert_eq!(
@@ -914,7 +924,11 @@ mod tests {
         }
         .encode()
         .unwrap();
-        let refused = node.admin.pair(pair(&intro)).await.expect_err("not a pairing code");
+        let refused = node
+            .admin
+            .pair(pair(&intro))
+            .await
+            .expect_err("not a pairing code");
         assert_eq!(refused.code, code::PAIR_NOT_A_PAIRING_CODE.code);
         let refused = node
             .admin
