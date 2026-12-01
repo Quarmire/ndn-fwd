@@ -161,6 +161,17 @@
 //! - `close_offer <offer>`: close an offer this device made (its name, as
 //!   `offer` printed it), durably: it admits no one new from then on and still
 //!   answers the key it admitted until it expires. Answer `{"offer","closed"}`.
+//! - `offers`: the offers this device made (`Invites::offers`), in its order (open first):
+//!   `{"offers":[{"offer","id","space","role","until","tries_left","state",…}],
+//!   "damaged":[{"note","why"}]}`, `state` one of `open` (`until`, `tries_left`), `used`
+//!   (`by`, the key it admitted), `closed` (`why`: `withdrawn`, `tries`, `removed`,
+//!   `unclean-stop`, `rolled-back`), `expired` (`at`). No code, link or words: only the
+//!   commitment is kept. A damaged offer note is named by its store key; it admits no one.
+//! - `joining`: the spaces an offer's answer admitted this device to that do not list it
+//!   yet (`NodeHandle::joining`): `{"joining":[{"space","inviter","waiting_for",…,"why"}]}`,
+//!   `inviter` the namespace of the trust context held here, or "an inviter not yet trusted
+//!   (key <short digest>)"; `waiting_for` one of `not-open`, `creation`, `listing`
+//!   (`writer`), `epoch-key`, `entry` (`device`, `seq`), `why` its sentence.
 //! - `join <code>`: join the space a code offers (its link, its words in double
 //!   quotes, or a short code: its tokens are one code): returns once this
 //!   person may write (a reader: may read). Answer `{"space","role","inviter"}`
@@ -337,8 +348,8 @@ use ndn_sync::{DataStore, MemoryStore};
 
 use host::{DaemonHost, DaemonMarks, FollowedGroups, carrying_introduction, follow_contexts};
 use shapes::{
-    emit_error, evidence, got, heap_error, hex, invite_error, members, next_step, no_answer,
-    notice, revocation_cut, role_word, serve_error, usage_error, value_fields,
+    emit_error, evidence, got, heap_error, hex, invite_error, joining, members, next_step,
+    no_answer, notice, offers, revocation_cut, role_word, serve_error, usage_error, value_fields,
 };
 use store::DirStore;
 
@@ -1116,6 +1127,10 @@ async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
             })))
         }
         ("close_offer", _) => usage(CLOSE_OFFER_USAGE),
+        ("offers", []) => Ok(Verb::Done(offers(&h.invites.offers()))),
+        ("offers", _) => usage(OFFERS_USAGE),
+        ("joining", []) => Ok(Verb::Done(joining(&h.node.joining(), h.node.namespace()))),
+        ("joining", _) => usage(JOINING_USAGE),
         ("join", parts @ [_, ..]) => {
             // A short code is several tokens (a device name, a contact, words): they
             // are one code.
@@ -1143,8 +1158,8 @@ async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
         ("evidence", _) => usage("usage: evidence"),
         _ => usage(
             "verbs: create, change, members, put, kept, emit, get, query, serve, watch, follow, \
-             flush, close, suspect, unsuspect, suspected, cut, refused, offer, close_offer, join, \
-             evidence, quit",
+             flush, close, suspect, unsuspect, suspected, cut, refused, offer, close_offer, offers, \
+             join, joining, evidence, quit",
         ),
     }
 }
@@ -1214,6 +1229,12 @@ const JOIN_USAGE: &str = "usage: join <code> (the code an offer printed: its lin
 const CLOSE_OFFER_USAGE: &str = "usage: close_offer <offer> (the offer's name an offer printed, \
                                  made by this device: it admits no one new, and still answers \
                                  the one it admitted until it expires)";
+
+const OFFERS_USAGE: &str = "usage: offers (the offers this device made and their states; no \
+                            code is kept, so none is printed)";
+
+const JOINING_USAGE: &str = "usage: joining (the spaces an offer's answer admitted this device \
+                             to that do not list it yet, and what each waits for)";
 
 /// A path of a space as a line gives it: components, with or without a
 /// leading `/`.

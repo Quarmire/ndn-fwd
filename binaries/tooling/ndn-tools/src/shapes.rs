@@ -4,11 +4,13 @@
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use ndn_heap::host::{Inviter, Joining};
 use ndn_heap::{
     Alert, ChannelEvidence, EmitError, EntryId, GetNotice, Got, HeapError, Item, Kept, Kind,
     LiveEnd, Members, NextStep, Readers, Refusal, ServeError, Via,
 };
-use ndn_invite::{IntroRefusal, InviteError, Role};
+use ndn_invite::{IntroRefusal, InviteError, OfferListing, Role};
+use ndn_packet::Name;
 use ndn_security::RevocationCut;
 
 /// Octets written as hex.
@@ -586,6 +588,63 @@ pub fn revocation_cut(c: &RevocationCut) -> Value {
     })
 }
 
+/// The `offers` answer: `{"offers":[…],"damaged":[{"note","why"}]}`. Each offer is
+/// ndn-invite's listing entry (`offer`, `id`, `space`, `role`, `until`, `tries_left`,
+/// `state` and its fields); it carries no code, link, words or secret, as none is kept.
+/// A damaged note is named by its store key and admits no one.
+pub fn offers(listing: &OfferListing) -> Value {
+    let damaged: Vec<Value> = listing
+        .unreadable
+        .iter()
+        .map(|note| {
+            json!({
+                "note": note,
+                "why": format!(
+                    "an offer note on this device is damaged: {note}; the offer it was admits \
+                     no one (make a new offer if one is needed)"
+                ),
+            })
+        })
+        .collect();
+    json!({
+        "offers": serde_json::to_value(&listing.offers).unwrap_or_default(),
+        "damaged": damaged,
+    })
+}
+
+/// The `joining` answer: `{"joining":[{"space","inviter","waiting_for",…,"why"}]}`, the
+/// inviter as the namespace of the context held here, or "an inviter not yet trusted
+/// (key <short digest>)" — never a name it claims; `waiting_for` and its fields as
+/// ndn-heap names them, `why` its sentence for `person`.
+pub fn joining(joins: &[Joining], person: &Name) -> Value {
+    let listed: Vec<Value> = joins
+        .iter()
+        .map(|j| {
+            let inviter = match &j.inviter {
+                Inviter::Known { namespace } => namespace.clone(),
+                Inviter::Unknown { key } => format!(
+                    "an inviter not yet trusted (key {})",
+                    key.get(..16).unwrap_or(key)
+                ),
+            };
+            let mut shown = match serde_json::to_value(&j.waiting_for) {
+                Ok(Value::Object(fields)) => fields,
+                _ => Map::new(),
+            };
+            shown.insert("space".into(), json!(j.space));
+            shown.insert("inviter".into(), json!(inviter));
+            let why = j
+                .space
+                .parse::<Name>()
+                .ok()
+                .map(|space| j.waiting_for.why(&space, person));
+            shown.insert("why".into(), json!(why));
+            Value::Object(shown)
+        })
+        .collect();
+    json!({ "joining": listed })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -1056,5 +1115,115 @@ mod tests {
         );
         assert_eq!(shown["ingress"], 9);
         assert_eq!(shown["when_ms"], 1_700_000_000_123u64);
+    }
+
+    /// The heap host's `offers` answer lists each offer and its state from
+    /// ndn-invite's listing and prints no code, link, words or secret; a
+    /// damaged note is reported with its store key.
+    #[test]
+    fn heap_host_offers_prints_no_code() {
+        use ndn_invite::{ClosedWhy, OfferEntry, OfferListing, OfferState};
+        let entry = |id: &str, state: OfferState| OfferEntry {
+            offer: format!("/alice/32=intro/offer/{id}"),
+            id: id.into(),
+            space: "/alice/32=data/garden".into(),
+            role: Role::Writer,
+            until: 1_900_000_000_000,
+            tries_left: 3,
+            state,
+        };
+        let listing = OfferListing {
+            offers: vec![
+                entry(
+                    "0a",
+                    OfferState::Open {
+                        until: 1_900_000_000_000,
+                        tries_left: 3,
+                    },
+                ),
+                entry(
+                    "0b",
+                    OfferState::Used {
+                        by: "/bob/phone/KEY/%01".into(),
+                    },
+                ),
+                entry(
+                    "0c",
+                    OfferState::Closed {
+                        why: ClosedWhy::Withdrawn,
+                    },
+                ),
+                entry(
+                    "0d",
+                    OfferState::Expired {
+                        at: 1_800_000_000_000,
+                    },
+                ),
+            ],
+            unreadable: vec!["offer/0e".into()],
+        };
+        let shown = offers(&listing);
+        let listed = shown["offers"].as_array().expect("offers");
+        let states: Vec<&str> = listed
+            .iter()
+            .map(|o| o["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(states, ["open", "used", "closed", "expired"]);
+        assert_eq!(listed[0]["offer"], "/alice/32=intro/offer/0a");
+        assert_eq!(listed[2]["why"], "withdrawn");
+        let damaged = shown["damaged"].as_array().expect("damaged");
+        assert_eq!(damaged.len(), 1);
+        assert_eq!(damaged[0]["note"], "offer/0e");
+        assert!(damaged[0]["why"].as_str().unwrap().contains("offer/0e"));
+        let text = shown.to_string();
+        for secret in [
+            "link",
+            "words",
+            "short",
+            "code",
+            "secret",
+            "share",
+            "ndn-trust://",
+        ] {
+            assert!(!text.contains(secret), "{secret} printed: {text}");
+        }
+    }
+
+    /// `joining` names a trusted inviter by its held namespace and an
+    /// untrusted one by a short key digest, never a claimed name, with what
+    /// the join still waits for.
+    #[test]
+    fn heap_host_joining_names_only_trusted_inviters() {
+        use ndn_heap::host::WaitingFor;
+        let digest = "ab".repeat(32);
+        let joins = vec![
+            Joining {
+                space: "/alice/32=data/garden".into(),
+                inviter: Inviter::Known {
+                    namespace: "/alice".into(),
+                },
+                waiting_for: WaitingFor::Listing { writer: true },
+            },
+            Joining {
+                space: "/carol/32=data/notes".into(),
+                inviter: Inviter::Unknown {
+                    key: digest.clone(),
+                },
+                waiting_for: WaitingFor::EpochKey,
+            },
+        ];
+        let shown = joining(&joins, &"/bob".parse::<Name>().unwrap());
+        let listed = shown["joining"].as_array().expect("joining");
+        assert_eq!(listed[0]["inviter"], "/alice");
+        assert_eq!(listed[0]["waiting_for"], "listing");
+        assert!(listed[0]["why"].as_str().unwrap().contains("/bob"));
+        assert_eq!(
+            listed[1]["inviter"],
+            format!("an inviter not yet trusted (key {})", &digest[..16])
+        );
+        assert!(
+            !shown.to_string().contains(&digest),
+            "the full digest is shown"
+        );
     }
 }
