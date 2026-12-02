@@ -126,9 +126,11 @@ fn private_keys(pib: &Path) -> Vec<(PathBuf, bool)> {
     out
 }
 
-/// `ndn-fwd status` on `node`'s PIB: each key's `(name, custody)` and the
-/// `keys_in_files` line, if any.
-fn custody(cx: &mut Cx<'_>, node: &str) -> StepResult<(Vec<(String, String)>, Option<String>)> {
+/// Each key's `(name, custody)` and the `keys_in_files` line, if any.
+type Custody = (Vec<(String, String)>, Option<String>);
+
+/// `ndn-fwd status` on `node`'s PIB: its [`Custody`].
+fn custody(cx: &mut Cx<'_>, node: &str) -> StepResult<Custody> {
     let op = cx
         .tool("ndn-fwd")
         .args(["status", "--pib"])
