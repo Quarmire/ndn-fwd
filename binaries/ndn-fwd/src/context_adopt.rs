@@ -253,9 +253,13 @@ impl ndn_mgmt::TrustAdminMgmtBackend for TrustAdmin {
     async fn adopt(
         &self,
         link_uri: String,
+        introduced: Option<Vec<bytes::Bytes>>,
     ) -> Result<ndn_mgmt::AdoptedContextInfo, ndn_mgmt::TrustRefusal> {
         let link = AnchorLink::from_uri(&link_uri).map_err(|e| keep::adopt_refusal(&e))?;
-        keep::adopt_link(&self.ns, &link).await
+        match introduced {
+            Some(lineage) => keep::adopt_introduced(&self.ns, &link, &lineage).await,
+            None => keep::adopt_link(&self.ns, &link).await,
+        }
     }
 
     async fn enroll(

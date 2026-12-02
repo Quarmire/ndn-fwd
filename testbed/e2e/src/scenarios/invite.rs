@@ -52,12 +52,31 @@
 //! into it and alice reads it, alice writes and bob reads it; a code with
 //! one word changed is refused with the message that names a mistyped word,
 //! address or device name, and bob holds nothing of the space.
+//!
+//! Then a self-certifying stranger (invite spec §9.3 step 2, §8.2 step 5).
+//! Carol (10.200.0.4) makes a namespace named from her new root key (`init
+//! --self-certifying`: `/user/<0xA1: …>`, at version 2 after its genesis)
+//! and links to the community relay by a `[[relay]]` of her own; no config
+//! holds a route. Alice's daemon holds nothing of carol's namespace and has
+//! no route toward it, so it could not fetch it by name. Alice offers a
+//! third space `/ia/32=data/trip3`; carol's device joins with the link
+//! alone. Carol's ask carries her lineage (version 1), and alice's host
+//! adopts carol's namespace from it with no network, through her daemon
+//! (`security/context-adopt` with `ContextLineage`).
+//!
+//! Proves, for the self-certifying stranger: carol joins with the code
+//! alone and the answer names the third space, writer and /ia; alice's
+//! daemon holds carol's namespace at version 2 (and carol's holds /ia);
+//! carol writes into the space and alice reads it; no config but carol's
+//! `[[relay]]` holds a route, a link, a peer or a relay.
 
 use super::data_host::{CONVERGE, Host, name, quic_face_to, rib};
-use super::shared::{People, RELAY, strangers_through_relay};
+use super::direct_paths::link_list;
+use super::self_certifying::init_named;
+use super::shared::{FAST_LINKS, NO_DIRECT, People, RELAY, strangers_through_relay};
 use crate::scenarios::*;
 use crate::step::{Abort, Cx, Scenario, StepResult};
-use crate::world::now_unix;
+use crate::world::{NodeCfg, QUIC_PORT, addr, now_unix};
 use bip39::Language;
 use ndn_invite::{ShortCode, ShortError};
 use serde_json::Value;
@@ -302,7 +321,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             Ok(())
         },
     )?;
-    short_code(sc, &mut alice, &mut bob, &alice_root.identity)
+    short_code(sc, &mut alice, &mut bob, &alice_root.identity)?;
+    self_certifying_stranger(sc, &mut alice)
 }
 
 /// The entry of `offers`'s answer for the offer named `offer`.
@@ -559,6 +579,157 @@ fn short_code(
                 }))
             })?;
             cx.evidence("bob's trip2 notes are alice's v2: \"packing list v2\"");
+            Ok(())
+        },
+    )?;
+    Ok(())
+}
+
+/// Alice's third space, offered to a self-certifying stranger.
+const SPACE3: &str = "/ia/32=data/trip3";
+/// Carol's daemon's host.
+const CAROL: u8 = 4;
+
+/// A self-certifying stranger joins through the relay, and nobody has a
+/// route toward her namespace: alice's daemon adopts it from the lineage
+/// her ask carries (invite spec §9.3 step 2), not by name.
+fn self_certifying_stranger(sc: &mut Scenario, alice: &mut Host) -> Result<(), Abort> {
+    sc.world.add(
+        "carol",
+        CAROL,
+        NodeCfg {
+            quic_dial_only: true,
+            ..Default::default()
+        },
+    );
+    let carol_ns = sc.step(
+        "carol creates a namespace named from her new root key (init --self-certifying: \
+         /user/<0xA1: …>, v2 after its genesis), links to the community relay by a [[relay]] of \
+         her own and starts; alice's daemon holds nothing of carol's namespace and no config \
+         routes it",
+        |cx| {
+            cx.concept("a self-certifying stranger");
+            let carol = init_named(cx, "carol", "tablet")?;
+            let relay_key = link_list(cx, "relay")?
+                .key
+                .ok_or_else(|| "the relay's link list shows no key".to_owned())?;
+            let c = cx.w.node_mut("carol");
+            c.cfg.identity = Some(carol.root.identity.clone());
+            // The relay is outside every namespace carol holds: her entry names
+            // its device beside its key, so her link to it routes that name and
+            // an Interest whose hint names the relay goes over it (ndn-link.md §10).
+            c.cfg.extra_toml = format!(
+                "{NO_DIRECT}\n{FAST_LINKS}\n[[relay]]\nkey = \"{relay_key}\"\ndevice = \
+                 \"{RELAY_DEVICE}\"\nendpoint = \"{}:{QUIC_PORT}\"\n",
+                addr(RELAY)
+            );
+            cx.start("carol")?;
+            if let Some(v) = cx.version("alice", &carol.ns) {
+                return Err(format!("alice holds {} v{v}: not a stranger", carol.ns));
+            }
+            if let Some(v) = cx.version("carol", NAMESPACES.a) {
+                return Err(format!("carol holds {} v{v}: not a stranger", NAMESPACES.a));
+            }
+            if routes_over_relay(cx, "alice", &carol.ns)?.is_some() {
+                return Err(format!("alice routes {} before carol joins", carol.ns));
+            }
+            cx.evidence(&format!(
+                "carol is {}; alice holds nothing of it and routes none of it",
+                carol.ns
+            ));
+            Ok(carol)
+        },
+    )?;
+
+    let mut carol = sc.step(
+        "start the data layer on carol's device (ndn-heap, signing with her root device's key)",
+        |cx| Host::start(cx, "carol", &carol_ns.root.identity),
+    )?;
+
+    let link = sc.step(
+        "alice creates a third space /ia/32=data/trip3 for herself alone and offers it: writer, \
+         for an hour, three wrong tries",
+        |cx| {
+            alice.ok(cx, &format!("create {SPACE3}"))?;
+            let until = (now_unix() * 1000 + OFFER_FOR_MS).to_string();
+            let ok = alice.ok(
+                cx,
+                &format!("offer {SPACE3} role=writer until={until} tries=3"),
+            )?;
+            let link = ok["link"].as_str().unwrap_or_default().to_owned();
+            if !link.starts_with("ndn-trust://intro/") {
+                return Err(format!("alice's offer printed no intro link: {ok}"));
+            }
+            cx.evidence(&format!("alice's offer of {SPACE3}: {}", ok["offer"]));
+            Ok(link)
+        },
+    )?;
+
+    sc.step(
+        "carol's device joins with the code's link alone: alice's daemon, with no route toward \
+         carol's namespace, adopts it from the lineage carol's ask carries; the answer names the \
+         third space, writer and /ia, and each daemon holds the other's trust context",
+        |cx| {
+            cx.concept("a self-certifying stranger adopted from the ask's lineage");
+            let mut joined = Value::Null;
+            wait_for(cx, "carol's join is answered", CONVERGE, |cx| {
+                match carol.call(cx, &format!("join {link}"))? {
+                    Ok(ok) => {
+                        joined = ok;
+                        Ok(true)
+                    }
+                    Err(e) if retry(&e) => Ok(false),
+                    Err(e) => Err(format!(
+                        "carol's join was refused: {} (next: {}) {e}",
+                        e["message"], e["next_step"]
+                    )),
+                }
+            })?;
+            if name(joined["space"].as_str().unwrap_or_default())? != name(SPACE3)?
+                || joined["role"] != "writer"
+                || joined["inviter"] != NAMESPACES.a
+            {
+                return Err(format!(
+                    "carol joined {joined}, not {SPACE3} as writer of /ia"
+                ));
+            }
+            cx.evidence(&format!("carol joined: {joined}"));
+            cx.expect_version("alice", &carol_ns.ns, 2)?;
+            cx.evidence(&format!("alice's daemon holds {} v2", carol_ns.ns));
+            let v = cx.version("carol", NAMESPACES.a).ok_or_else(|| {
+                format!("carol's daemon holds no trust context of {}", NAMESPACES.a)
+            })?;
+            cx.evidence(&format!("carol's daemon holds {} v{v}", NAMESPACES.a));
+            for node in ["alice", "relay", "carol"] {
+                let n = cx.w.node(node);
+                let config = n.render();
+                if !n.cfg.routes.is_empty()
+                    || !n.cfg.links.is_empty()
+                    || config.contains("[[route]]")
+                    || config.contains("routes =")
+                    || config.contains("[[peer]]")
+                    || (node != "carol" && config.contains("[[relay]]"))
+                {
+                    return Err(format!(
+                        "{node}'s config holds a route, a UDP link, a peer or a relay:\n{config}"
+                    ));
+                }
+            }
+            cx.evidence("no config holds a route, a UDP link or a peer; only carol's a [[relay]]");
+            Ok(())
+        },
+    )?;
+
+    sc.step(
+        "carol writes into the third space: notes \"from carol\"; alice reads it",
+        |cx| {
+            let carols = carol.put(cx, SPACE3, NOTES, "from carol")?;
+            wait_for(cx, "alice holds carol's notes", CONVERGE, |cx| {
+                Ok(alice
+                    .item(cx, SPACE3, NOTES)?
+                    .is_some_and(|item| carols.is(&item["id"]) && item["text"] == "from carol"))
+            })?;
+            cx.evidence("alice's notes of the third space are carol's entry: \"from carol\"");
             Ok(())
         },
     )?;

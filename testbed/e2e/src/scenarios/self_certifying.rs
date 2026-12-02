@@ -71,19 +71,19 @@ const AGENDA: &str = "agenda";
 const BOARD: &str = "board";
 
 /// A namespace `ndn-fwd init --self-certifying` made: what it printed.
-struct Named {
+pub(super) struct Named {
     /// The namespace, `/user/<0xA1: …>`.
-    ns: String,
-    root: RootInfo,
+    pub(super) ns: String,
+    pub(super) root: RootInfo,
     /// `anchor_uri_name`: the namespace alone.
-    by_name: String,
+    pub(super) by_name: String,
 }
 
 /// `ndn-fwd init --self-certifying` with a sealed-file root on `node`'s
 /// PIB: the namespace is named from the new root key, a `/user/<0xA1>`
 /// name, init signs its genesis (v1) and v2, and the name-only link
 /// carries nothing else.
-fn init_named(cx: &mut Cx<'_>, node: &str, device: &str) -> StepResult<Named> {
+pub(super) fn init_named(cx: &mut Cx<'_>, node: &str, device: &str) -> StepResult<Named> {
     let pib = cx.w.node(node).pib();
     let op = cx
         .tool("ndn-fwd")

@@ -338,7 +338,7 @@ pub(crate) mod tests {
         }
         .to_uri();
 
-        let res = ndn_mgmt::TrustAdminMgmtBackend::adopt(&node.admin, link).await;
+        let res = ndn_mgmt::TrustAdminMgmtBackend::adopt(&node.admin, link, None).await;
         assert!(
             Arc::ptr_eq(&node.admin.ns.keyring().contexts().pop().unwrap(), &held),
             "another root's /home/bob replaced the held one: {res:?}"

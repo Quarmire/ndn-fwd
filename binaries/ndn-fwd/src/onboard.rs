@@ -1002,7 +1002,7 @@ async fn run_adopt(args: &[String]) -> Result<()> {
 
 async fn adopt_via_daemon(client: &ndn_ipc::MgmtClient, uri: &str, socket: &str) -> Result<()> {
     let resp = client
-        .security_context_adopt(uri, DAEMON_ADOPT_TIMEOUT)
+        .security_context_adopt(uri, None, DAEMON_ADOPT_TIMEOUT)
         .await
         .with_context(|| format!("ask the daemon at {socket} to adopt"))?;
     if !resp.is_ok() {

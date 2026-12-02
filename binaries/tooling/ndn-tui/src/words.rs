@@ -66,6 +66,10 @@ pub fn next_step(n: NextStep) -> &'static str {
         NextStep::FixLocal => "Fix this device's setup: its key storage, settings or permissions.",
         NextStep::ProvideSecret => "Enter the right passphrase, PIN or recovery words.",
         NextStep::Wait => "Wait for what is under way.",
+        NextStep::AskOwner => {
+            "Ask the person, through someone you both trust, which line of their prefix is \
+             theirs; follow it again only after that check."
+        }
         NextStep::Other => "See the message.",
     }
 }
@@ -600,6 +604,31 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
             "the trust settings of {ns} failed their checks{}: make sure the link is the right one",
             w.paren("error")
         ),
+        "genesis-fork" => format!(
+            "{ns} has two first versions, both signed by the key its name comes from (that key \
+             stolen or misused){}: nothing of it is trusted here. Ask the person, through \
+             someone you both trust, which is theirs",
+            w.paren("error")
+        ),
+        "forget-own-namespace" => format!(
+            "{ns} is this device's own prefix{}: it is not forgotten, and nothing changed",
+            w.wrap("relation", " (", ")")
+        ),
+        "forget-space-member" => format!(
+            "spaces on this device still list {ns}{}: remove it from them first; nothing changed",
+            w.wrap("spaces", " (", ")")
+        ),
+        "context-not-forgotten" => format!(
+            "{ns} could not be forgotten: its saved version could not be removed{}{}; it is \
+             still trusted",
+            w.wrap("location", " from ", ""),
+            w.error()
+        ),
+        "context-forgotten" => format!(
+            "{ns} was forgotten while {} of it was being kept: it is not saved. Follow it again \
+             to trust it",
+            version_of(w, "version", ns)
+        ),
         "different-root" => format!(
             "this device follows {ns} with another main device{} than the link expects{}; the one \
              it follows stays",
@@ -794,6 +823,16 @@ fn detail_phrase(w: &W<'_>) -> Option<String> {
             format!("nothing answered for the newest version{}", w.error())
         }
         "refresh-failed" => format!("the check failed{}", w.error()),
+        "refresh-genesis-fork" => format!(
+            "the first version of {ns} taken from an introduction is not the one its own devices \
+             serve: two lines exist, so {ns} was dropped from this device{}{}. Ask the person, \
+             through someone you both trust, which line is theirs",
+            w.wrap("dropped", " (", ")"),
+            w.error()
+        ),
+        "genesis-confirmed" => format!(
+            "the first version of {ns} taken from an introduction is the one its own devices serve"
+        ),
         "context-updated" => format!(
             "took {}{}{}{}{}",
             w.version_or("version", "a newer version"),

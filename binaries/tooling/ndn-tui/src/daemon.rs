@@ -236,7 +236,7 @@ impl Daemon {
     pub async fn follow(&self, link: &str) -> Result<AdoptedContextInfo, Failure> {
         answer(
             self.client
-                .security_context_adopt(link, NETWORK_TIMEOUT)
+                .security_context_adopt(link, None, NETWORK_TIMEOUT)
                 .await?,
         )
     }

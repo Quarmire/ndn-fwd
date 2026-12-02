@@ -14,7 +14,7 @@ use bytes::Bytes;
 use ndn_app::{Connection, Consumer};
 use ndn_cert::report::TrustEvent;
 use ndn_heap::{Adopter, Scoping};
-use ndn_invite::{Adopting, Host};
+use ndn_invite::{Adopting, Adoption, Anchor, Host};
 use ndn_ipc::MgmtClient;
 use ndn_ipc::events::{EventSubscription, Notice};
 use ndn_packet::Name;
@@ -427,7 +427,8 @@ impl DaemonHost {
                 .any(|a| ndn_security::anchor_fingerprint(a.value()) == *fingerprint)
     }
 
-    async fn adopt_link(&self, link: &TrustEnvelope) -> Result<(), String> {
+    async fn adopt_introduced(&self, adoption: &Adoption) -> Result<(), String> {
+        let link = adoption.link();
         let TrustEnvelope::Anchor {
             namespace: Some(namespace),
             fingerprint: Some(fingerprint),
@@ -452,7 +453,7 @@ impl DaemonHost {
             )
         })?;
         let resp = client
-            .security_context_adopt(&link.to_uri(), ADOPT_LIMIT)
+            .security_context_adopt(&link.to_uri(), Some(adoption.lineage()), ADOPT_LIMIT)
             .await
             .map_err(|e| format!("asking the daemon to adopt {ns}: {e}"))?;
         if !resp.is_ok() {
@@ -540,13 +541,72 @@ impl ndn_cert::CaExchange for HostExchange {
     }
 }
 
+impl DaemonHost {
+    /// The versions of this device's namespace before `newest`, oldest
+    /// first, as the PIB keeps them: its lineage, sent for a self-certifying
+    /// namespace only (invite.md §8.2 step 5, §9.3 step 2). A version that is
+    /// not readable, or a gap, gives no lineage at all (a partial one would
+    /// not reach the presented context): logged, and the introduction then
+    /// presents the context alone.
+    fn lineage(&self, newest: u64) -> Vec<Bytes> {
+        if !matches!(
+            ndn_security::self_certifying::self_certifying_digest(&self.namespace),
+            Ok(Some(_))
+        ) {
+            return Vec::new();
+        }
+        let stored = match ndn_cert::read_stored_versions(&self.pib_root, &self.namespace) {
+            Ok(stored) => stored,
+            Err(e) => {
+                tracing::warn!(
+                    namespace = %self.namespace,
+                    "the versions of this device's trust context are not readable from the \
+                     PIB, so an introduction carries no lineage: {e}"
+                );
+                return Vec::new();
+            }
+        };
+        let mut lineage = Vec::new();
+        for (path, read) in stored {
+            match read {
+                Ok((ctx, data)) if ctx.version() < newest => {
+                    if ctx.version() != lineage.len() as u64 + 1 {
+                        tracing::warn!(
+                            namespace = %self.namespace,
+                            "the PIB lacks version {} of this device's trust context, so an \
+                             introduction carries no lineage",
+                            lineage.len() + 1
+                        );
+                        return Vec::new();
+                    }
+                    lineage.push(data.raw().clone());
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        namespace = %self.namespace,
+                        path = %path.display(),
+                        "a version of this device's trust context is not readable, so an \
+                         introduction carries no lineage: {e}"
+                    );
+                    return Vec::new();
+                }
+            }
+        }
+        lineage
+    }
+}
+
 impl Host for DaemonHost {
-    fn anchor(&self) -> Option<Bytes> {
+    fn anchor(&self) -> Option<Anchor> {
         if self.namespace.is_empty() {
             return None;
         }
         match ndn_cert::read_stored_context(&self.pib_root, &self.namespace) {
-            Ok(Some((_, data))) => Some(data.raw().clone()),
+            Ok(Some((ctx, data))) => Some(Anchor {
+                context: data.raw().clone(),
+                lineage: self.lineage(ctx.version()),
+            }),
             Ok(None) => None,
             Err(e) => {
                 tracing::warn!(
@@ -558,8 +618,8 @@ impl Host for DaemonHost {
         }
     }
 
-    fn adopt<'a>(&'a self, link: &'a TrustEnvelope) -> Adopting<'a> {
-        Box::pin(self.adopt_link(link))
+    fn adopt<'a>(&'a self, adoption: &'a Adoption) -> Adopting<'a> {
+        Box::pin(self.adopt_introduced(adoption))
     }
 }
 
