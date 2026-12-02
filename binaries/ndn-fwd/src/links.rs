@@ -404,6 +404,7 @@ pub(crate) fn check_fault_layer(config: &ForwarderConfig) -> anyhow::Result<()> 
 /// the daemon runs without a key and nothing asks for links. Every task of
 /// the links runs on `tasks` ([`Links::start`]): the daemon cancels `cancel`,
 /// closes `tasks` and waits for it, and then none still runs.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn(
     engine: &ForwarderEngine,
     keyring: Arc<Keyring>,
