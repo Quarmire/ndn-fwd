@@ -1245,8 +1245,8 @@ async fn main() -> Result<()> {
     // `/localhost/nfd` + `/localhop/nfd` FIB entries are installed by
     // `ndn_mgmt::mount_management` below.
 
-    let published_contexts = context_publisher
-        .map(|publisher| publisher.spawn(&engine, cancel.child_token(), &tasks));
+    let published_contexts =
+        context_publisher.map(|publisher| publisher.spawn(&engine, cancel.child_token(), &tasks));
 
     // The trust and links change notifications (`/localhost/nfd/security/
     // notifications`, `/localhost/nfd/links/notifications`): made before
