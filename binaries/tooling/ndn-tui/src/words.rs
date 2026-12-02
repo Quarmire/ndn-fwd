@@ -1205,6 +1205,13 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
              copied from another user or machine; enroll this device again",
             w.named("key", "the key")
         ),
+        "keychain-entry-malformed" => format!(
+            "the system keychain entry{} for {} is there but is not one this device wrote{}: \
+             remove or repair that entry in the keychain, or enroll this device again",
+            w.wrap("account", " ", ""),
+            w.named("key", "the key"),
+            w.paren("reason")
+        ),
         "keychain-locked" => format!(
             "the system keychain is locked{}: unlock it, then try again",
             w.paren("reason")
@@ -1224,10 +1231,18 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
             "moving {} into the system keychain did not finish: protect it again to finish",
             w.named("key", "the key")
         ),
-        "key-store-not-built" => format!(
-            "{} is kept in the system keychain, which this build cannot reach",
-            w.named("key", "the key")
-        ),
+        "key-store-not-built" => match w.get("pib") {
+            Some(pib) => format!(
+                "the key storage {pib} keeps its keys in the system keychain, which this program \
+                 cannot reach: open it with a program built with keychain support, or record \
+                 that its new keys are kept in files"
+            ),
+            None => format!(
+                "{} is kept in the system keychain, which this program cannot reach: open it \
+                 with a program built with keychain support",
+                w.named("key", "the key")
+            ),
+        },
         "key-store-unknown" => format!(
             "{} is kept by a key store{} this build does not know: use the build that made it",
             w.named("key", "the key"),

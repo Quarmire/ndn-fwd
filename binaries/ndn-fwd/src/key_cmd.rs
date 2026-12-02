@@ -5,6 +5,7 @@
 //! its file keys ("keys in files" in `ndn-fwd status`) until `key protect`.
 
 use anyhow::{Context, Result, anyhow, bail};
+use ndn_cert::report::KeyCustodyStatus;
 use ndn_packet::Name;
 use ndn_security::{FilePib, KeyStore, KeyStoreRefusal, PibError};
 
@@ -76,19 +77,19 @@ fn store(args: &[String]) -> Result<()> {
     })?;
     let pib_dir = pib_dir(args)?;
     let keeper = crate::keeper::process();
-    let pib = FilePib::new(&pib_dir, keeper.clone())
-        .with_context(|| format!("open the PIB {}", pib_dir.display()))?;
-    // A keychain this process cannot reach is refused now, not at the next
-    // key made.
+    // A keychain this process cannot reach is refused now, before the PIB
+    // is made or touched, not at the next key made.
     if store == KeyStore::OsKeyring {
-        let at = pib_dir.display().to_string();
+        let pib = pib_dir.display().to_string();
         match &keeper {
-            None => return Err(refused(KeyStoreRefusal::NotBuilt { key: at }.into())),
+            None => return Err(refused(KeyStoreRefusal::PibNotBuilt { pib }.into())),
             Some(k) => k
                 .probe()
-                .map_err(|error| refused(KeyStoreRefusal::Keeper { key: at, error }.into()))?,
+                .map_err(|error| refused(KeyStoreRefusal::PibKeeper { pib, error }.into()))?,
         }
     }
+    let pib = FilePib::new(&pib_dir, keeper)
+        .with_context(|| format!("open the PIB {}", pib_dir.display()))?;
     pib.set_new_keys(store).map_err(refused)?;
     println!(
         "# new keys of {} are kept {}; keys made before stay where they are{}",
@@ -105,47 +106,82 @@ fn store(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `ndn-fwd status` lines: where each key of the PIB is kept, "keys in
-/// files" while any key is a file key, and each key that cannot open with
-/// why. A PIB that cannot be read says so in one line.
+/// `ndn-fwd status` lines: where each key and secret of the PIB is kept,
+/// "keys in files" while any is in a file (an interrupted move counts), and
+/// each one that cannot open, or whose record cannot be read, with why. A
+/// PIB that cannot be read says so in one line.
 pub(crate) fn custody_lines(pib_dir: &std::path::Path) -> Vec<String> {
     let pib = match FilePib::open(pib_dir, crate::keeper::process()) {
         Ok(pib) => pib,
         Err(e) => return vec![format!("keys           = not known ({e})")],
     };
-    let keys = match pib.list_keys() {
-        Ok(keys) => keys,
-        Err(e) => return vec![format!("keys           = not known ({e})")],
+    let (keys, secrets) = match (pib.list_keys(), pib.list_secrets()) {
+        (Ok(keys), Ok(secrets)) => (keys, secrets),
+        (Err(e), _) | (_, Err(e)) => return vec![format!("keys           = not known ({e})")],
     };
+    let rows = keys
+        .iter()
+        .map(|k| ("key            ", k, pib.key_custody(k)))
+        .chain(
+            secrets
+                .iter()
+                .map(|s| ("secret         ", s, pib.secret_custody(s))),
+        );
     let mut lines = Vec::new();
     let mut in_files = 0usize;
-    for key in keys {
-        let custody = match pib.key_custody(&key) {
-            Ok(Some(store)) => store,
-            // A certificate without its private key here.
-            Ok(None) => continue,
-            Err(e) => {
-                lines.push(format!(
-                    "key            = {key} (cannot open: {})",
-                    refused(e)
-                ));
-                continue;
-            }
+    for (label, name, custody) in rows {
+        let mut this_in_files = false;
+        // `None`: a certificate without its private key here.
+        let Some(row) = KeyCustodyStatus::of(name, custody, &mut this_in_files) else {
+            continue;
         };
-        in_files += usize::from(custody == KeyStore::File);
-        match pib.get_signer(&key) {
-            Ok(_) => lines.push(format!("key            = {key} ({custody})")),
-            Err(e) => lines.push(format!(
-                "key            = {key} ({custody}; cannot open: {})",
-                refused(e)
-            )),
-        }
+        in_files += usize::from(this_in_files);
+        let line = match (&row.refusal, label.starts_with("key")) {
+            (Some(refusal), _) => format!(
+                "{label}= {name} (cannot open: {})",
+                crate::context_adopt::render_refusal(refusal)
+            ),
+            (None, true) => match pib.get_signer(name) {
+                Ok(_) => format!("{label}= {name} ({})", row.custody),
+                Err(e) => format!(
+                    "{label}= {name} ({}; cannot open: {})",
+                    row.custody,
+                    refused(e)
+                ),
+            },
+            (None, false) => format!("{label}= {name} ({})", row.custody),
+        };
+        lines.push(line);
     }
     if in_files > 0 {
         lines.push(format!(
             "keys_in_files  = {in_files}: readable by every program of this user; \
-             `ndn-fwd key protect --all` seals them by the OS keychain"
+             `ndn-fwd key protect --all` seals them by the OS keychain (and finishes an \
+             interrupted move)"
         ));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `key store os-keyring` in a process with no keychain (unit tests have
+    /// no keeper) refuses before anything is made, naming the PIB as the
+    /// PIB — not as a key.
+    #[test]
+    fn store_os_keyring_without_a_keychain_refuses_before_making_the_pib() {
+        let dir = tempfile::tempdir().unwrap();
+        let pib = dir.path().join("pib");
+        let args: Vec<String> = ["store", "os-keyring", "--pib", pib.to_str().unwrap()]
+            .map(String::from)
+            .to_vec();
+        let text = format!("{:#}", store(&args).expect_err("refused"));
+        assert!(!pib.exists(), "nothing is made before the refusal: {text}");
+        assert!(
+            text.contains(&format!("the PIB {}", pib.display())),
+            "{text}"
+        );
+    }
 }

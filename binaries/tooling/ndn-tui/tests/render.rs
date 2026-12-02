@@ -156,6 +156,7 @@ fn app() -> App {
             }],
             unavailable_keys: Vec::new(),
             keys: Vec::new(),
+            secrets: Vec::new(),
             keys_in_files: false,
         })),
         Update::Memberships(Ok(vec![
