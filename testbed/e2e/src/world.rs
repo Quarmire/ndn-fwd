@@ -32,11 +32,18 @@ pub struct Bins {
     /// Whether a second local uid (1, through `setpriv`) exists in the
     /// namespace: the daemons' peer-credential checks see it as another user.
     pub foreign_uid: bool,
+    /// Set for every binary this scenario runs: the private session bus of
+    /// its Secret Service (`key-custody`), else empty (no keychain).
+    pub env: Vec<(String, String)>,
 }
 
 impl Bins {
     pub fn op(&self, tool: &str) -> Op {
-        Op::new(tool, self.dir.join(tool))
+        self.env
+            .iter()
+            .fold(Op::new(tool, self.dir.join(tool)), |op, (k, v)| {
+                op.env(k, v)
+            })
     }
 }
 
@@ -443,9 +450,23 @@ impl World {
         self.insert(name, ip, Some(netns), cfg);
     }
 
+    /// A node whose PIB keeps its keys in files (`ndn-fwd key store file`):
+    /// the testbed has no keychain, and a scenario about the keychain
+    /// (`key-custody`) chooses it itself.
     fn insert(&mut self, name: &str, ip: Ipv4Addr, netns: Option<PathBuf>, cfg: NodeCfg) {
         let dir = self.dir.join(name);
         fs::create_dir_all(&dir).expect("node dir");
+        let out = self
+            .bins
+            .op("ndn-fwd")
+            .args(["key", "store", "file", "--pib"])
+            .arg(dir.join("pib").display().to_string())
+            .run();
+        assert!(
+            out.success(),
+            "{name}: ndn-fwd key store file: {}",
+            out.status_text()
+        );
         self.nodes.insert(
             name.to_owned(),
             Node {

@@ -398,6 +398,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         "Data signed by an unenrolled key under phone's name is refused",
         |cx| {
             let rogue = cx.w.dir.join("rogue-pib");
+            // Keys in files: the testbed has no keychain.
+            let store = cx
+                .tool("ndn-fwd")
+                .args(["key", "store", "file", "--pib"])
+                .arg(rogue.display().to_string());
+            cx.ok(store, "ndn-fwd key store file")?;
             let op = cx
                 .tool("ndn-sec")
                 .arg("--pib")

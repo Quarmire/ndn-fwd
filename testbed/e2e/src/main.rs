@@ -15,6 +15,12 @@
 //!   them, are nested network namespaces: `nat.rs`). When it exits —
 //!   normally, by panic or killed — the kernel kills every process left in
 //!   the namespace, so no daemon outlives a run.
+//!
+//! No scenario reaches the user's keychain: the outer process starts the
+//! namespace without the session bus (`DBUS_SESSION_BUS_ADDRESS` and
+//! `XDG_RUNTIME_DIR`, where libdbus finds it by default, are removed), every
+//! node's PIB keeps its keys in files, and `key-custody` runs its own Secret
+//! Service on a private bus (`dbus-run-session` + `gnome-keyring-daemon`).
 
 mod nat;
 mod run;
@@ -51,7 +57,8 @@ SCENARIOS: lifecycle, lifecycle-push, recovery-destroyed,
            recovery-compromised, negatives, approval, quic-links,
            direct-paths, phone-links, pairing, device-ending, relays, on-demand, membership,
            multi-prefix, tui, dv, notes, shared, stolen, folder, invite,
-           self-certifying, follower, address-change, channels
+           self-certifying, follower, address-change, channels, key-custody
+           (key-custody needs dbus-run-session and gnome-keyring-daemon on PATH)
 ";
 
 #[derive(Clone, Debug, Default)]
@@ -285,6 +292,10 @@ fn outer(args: &Args) -> Result<bool, String> {
     if foreign_uid {
         cmd.arg("--map-auto");
     }
+    // The user's session bus stays outside: no scenario may reach the
+    // user's keychain (libdbus falls back to `$XDG_RUNTIME_DIR/bus`).
+    cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env_remove("XDG_RUNTIME_DIR");
     cmd.args(base)
         .arg("--kill-child")
         .arg("--")
@@ -360,6 +371,7 @@ fn inner(args: &Args) -> Result<bool, String> {
     let bins = Bins {
         dir: args.bin_dir.clone().ok_or("--inner needs --bin-dir")?,
         foreign_uid: args.foreign_uid,
+        env: Vec::new(),
     };
     setup_network()?;
     println!(

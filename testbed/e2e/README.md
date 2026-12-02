@@ -52,6 +52,13 @@ harness could not run.
 - For the "another local user" steps: subordinate uids for your user
   (`/etc/subuid`) and `newuidmap`, so `unshare --map-auto` can map uid 1.
   Without them those two steps are reported SKIP with the reason.
+- For `key-custody`: `dbus-run-session` (dbus) and `gnome-keyring-daemon`
+  (gnome-keyring) on `PATH`, e.g. `nix-shell -p util-linux iproute2
+  nftables gnome-keyring`. It starts its own Secret Service on a private
+  session bus; the user's keychain is never reached: the namespace starts
+  without `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`, and every other
+  node's PIB keeps its keys in files (`ndn-fwd key store file`, run for each
+  node as it is added).
 
 No root, no change to the host's network, no fixed ports on the host.
 
