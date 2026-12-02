@@ -401,7 +401,9 @@ pub(crate) fn check_fault_layer(config: &ForwarderConfig) -> anyhow::Result<()> 
 /// kind = "quic"` is configured (and not `listen = false`), link to its
 /// relays (the namespace's and `[[relay]]`) and each `[[peer]]` by its mode,
 /// punch direct paths; each hello shows `ca_keys` ([`ca_keys`]). `None` when
-/// the daemon runs without a key and nothing asks for links.
+/// the daemon runs without a key and nothing asks for links. Every task of
+/// the links runs on `tasks` ([`Links::start`]): the daemon cancels `cancel`,
+/// closes `tasks` and waits for it, and then none still runs.
 pub(crate) fn spawn(
     engine: &ForwarderEngine,
     keyring: Arc<Keyring>,
