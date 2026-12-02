@@ -12,7 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use ndn_app::{Connection, Consumer};
-use ndn_cert::report::TrustEvent;
+use ndn_cert::report::{NextStep, RefusalCode, TrustEvent, TrustRefusal, code};
 use ndn_heap::{Adopter, Scoping};
 use ndn_invite::{Adopting, Adoption, Anchor, Host};
 use ndn_ipc::MgmtClient;
@@ -28,15 +28,19 @@ const TRUST_POLL: Duration = Duration::from_secs(30);
 const TRUST_RETRY: Duration = Duration::from_secs(3);
 
 /// Follow the trust-context versions the daemon at `face_socket` adopts —
-/// pulled, pushed, or signed there by `ndn-fwd revoke`/`readmit` — from its
-/// trust stream (`/localhost/nfd/security/notifications`): each
-/// `context-updated` event makes the host adopt the version the daemon
-/// stored in the PIB at `pib_root` into `keyring`, and the data layer
-/// re-checks what it holds on each adoption. A resync (the first notice,
-/// and whenever the host fell behind the stream or the daemon restarted)
-/// adopts every stored version newer than the held one, so a version told
-/// of meanwhile is not missed. Re-adopting a held version changes nothing;
-/// an older one is refused by the keyring (no rollback).
+/// pulled, pushed, or signed there by `ndn-fwd revoke`/`readmit` — and the
+/// namespaces it stops trusting, from its trust stream
+/// (`/localhost/nfd/security/notifications`): each `context-updated` event
+/// makes the host adopt the version the daemon stored in the PIB at
+/// `pib_root` into `keyring`, and each `context-forgotten` (a forget, or a
+/// fork the daemon found and dropped) makes it drop the namespace from
+/// `keyring` once the PIB no longer stores it; the data layer re-checks what
+/// it holds on each change. A resync (the first notice, and whenever the
+/// host fell behind the stream or the daemon restarted) adopts every stored
+/// version newer than the held one and drops every held namespace the PIB no
+/// longer stores, so a change told of meanwhile is not missed. Re-adopting a
+/// held version changes nothing; an older one is refused by the keyring (no
+/// rollback).
 pub async fn follow_contexts(face_socket: String, pib_root: PathBuf, keyring: Arc<Keyring>) {
     loop {
         let mut trust = match EventSubscription::<TrustEvent>::connect(&face_socket).await {
@@ -54,7 +58,10 @@ pub async fn follow_contexts(face_socket: String, pib_root: PathBuf, keyring: Ar
         loop {
             match trust.next(TRUST_POLL).await {
                 Ok(None) => {}
-                Ok(Some(Notice::Resync { .. })) => adopt_stored(&pib_root, &keyring),
+                Ok(Some(Notice::Resync { .. })) => {
+                    adopt_stored(&pib_root, &keyring);
+                    forget_unstored(&pib_root, &keyring);
+                }
                 Ok(Some(Notice::Event {
                     event:
                         TrustEvent::ContextUpdated {
@@ -62,6 +69,10 @@ pub async fn follow_contexts(face_socket: String, pib_root: PathBuf, keyring: Ar
                         },
                     ..
                 })) => adopt_told(&pib_root, &keyring, &namespace, version),
+                Ok(Some(Notice::Event {
+                    event: TrustEvent::ContextForgotten { namespace, .. },
+                    ..
+                })) => forget_told(&pib_root, &keyring, &namespace),
                 Ok(Some(Notice::Event { .. })) => {}
                 Err(e) => {
                     tracing::warn!(
@@ -73,6 +84,57 @@ pub async fn follow_contexts(face_socket: String, pib_root: PathBuf, keyring: Ar
                     break;
                 }
             }
+        }
+    }
+}
+
+/// Drop `namespace` from `keyring`, which the daemon told it no longer
+/// trusts: the daemon removes the namespace's newest version from the PIB at
+/// `pib_root` before it tells, so a PIB that still stores it (the daemon
+/// adopted it again meanwhile, or the PIB is not the daemon's) keeps it held
+/// here, and the next `context-updated` or resync settles it.
+pub fn forget_told(pib_root: &Path, keyring: &Keyring, namespace: &str) {
+    let ns: Name = match namespace.parse() {
+        Ok(ns) => ns,
+        Err(e) => {
+            tracing::warn!(
+                namespace,
+                "the daemon told of a namespace that is no name: {e}"
+            );
+            return;
+        }
+    };
+    match ndn_cert::read_stored_context(pib_root, &ns) {
+        Ok(None) => {
+            if keyring.forget(&ns) {
+                tracing::info!(%ns, "the daemon no longer trusts this namespace: dropped here");
+            }
+        }
+        Ok(Some(_)) => tracing::info!(
+            %ns,
+            "the daemon told it forgot this namespace, and the PIB still stores it: kept until \
+             the daemon tells again"
+        ),
+        Err(e) => {
+            keyring.forget(&ns);
+            tracing::warn!(
+                %ns,
+                pib = %pib_root.display(),
+                "the daemon told it forgot this namespace, and the PIB is not readable ({e}): \
+                 dropped here (fail closed)"
+            );
+        }
+    }
+}
+
+/// Drop from `keyring` every namespace it holds whose newest version the PIB
+/// at `pib_root` no longer stores: what the daemon forgot or dropped as a
+/// fork while this host was not listening.
+pub fn forget_unstored(pib_root: &Path, keyring: &Keyring) {
+    for ctx in keyring.contexts() {
+        let ns = ctx.namespace();
+        if matches!(ndn_cert::read_stored_context(pib_root, ns), Ok(None)) && keyring.forget(ns) {
+            tracing::info!(%ns, "the daemon no longer stores this namespace: dropped here");
         }
     }
 }
@@ -370,13 +432,16 @@ pub async fn carrying_introduction<T>(
 
 /// The data layer's and the introductions' host on a daemon: this device's
 /// anchor is its namespace's trust context as the daemon stored it in the
-/// PIB; another person's anchor link is adopted by the daemon
-/// (`security/context-adopt`, as `ndn-ctl adopt` asks), which validates and
-/// stores it and routes the namespace over its relay links — a
-/// self-certifying namespace not held by name over the network, the link's
-/// version 1 only compared with the fetched one (a different one refused as
-/// a fork), never offline — and then by this host's keyring from the PIB, so
-/// the layer's validator trusts it before `adopt` answers.
+/// PIB; another person's namespace from an introduction is adopted by the
+/// daemon (`security/context-adopt` with the introduction's lineage), which
+/// adopts it with no network (`ndn_namespace::keep::adopt_introduced`): a
+/// self-certifying namespace not held is taken offline from the lineage,
+/// checked against its name, under a durable offline mark that a refresh
+/// confirms by name later — and a fork found then drops it on the daemon,
+/// which tells this host (`context-forgotten`, [`follow_contexts`]) so it
+/// drops it here too — and then by this host's keyring from the PIB, so the
+/// layer's validator trusts it before `adopt` answers. A refusal is the
+/// daemon's, with its code and next step.
 ///
 /// A host with no link layer of its own: it dials nothing, holds no grants
 /// and no departure marks (the defaults of [`Host`]: a join reaches the
@@ -427,7 +492,13 @@ impl DaemonHost {
                 .any(|a| ndn_security::anchor_fingerprint(a.value()) == *fingerprint)
     }
 
-    async fn adopt_introduced(&self, adoption: &Adoption) -> Result<(), String> {
+    async fn adopt_introduced(&self, adoption: &Adoption) -> Result<(), TrustRefusal> {
+        /// The daemon answered what this host cannot use: its trouble, not
+        /// the other side's.
+        const DAEMON_ANSWER_UNUSABLE: RefusalCode =
+            RefusalCode::new("daemon-answer-unusable", 502, false, NextStep::FixLocal);
+        let invalid =
+            |why: String| TrustRefusal::new(code::LINK_INVALID, why.clone()).with("error", why);
         let link = adoption.link();
         let TrustEnvelope::Anchor {
             namespace: Some(namespace),
@@ -436,51 +507,68 @@ impl DaemonHost {
             ..
         } = link
         else {
-            return Err("not an anchor link naming its namespace and fingerprint".into());
+            return Err(invalid(
+                "not an anchor link naming its namespace and fingerprint".into(),
+            ));
         };
-        let ns: Name = namespace
-            .parse()
-            .map_err(|e| format!("the anchor link's namespace {namespace:?} is no name: {e}"))?;
+        let ns: Name = namespace.parse().map_err(|e| {
+            invalid(format!(
+                "the anchor link's namespace {namespace:?} is no name: {e}"
+            ))
+        })?;
         let version = version.unwrap_or(0);
         // Asked again (the same key asks again after a lost answer): held.
         if self.holds(&ns, fingerprint, version) {
             return Ok(());
         }
+        let unreachable = |why: String| {
+            TrustRefusal::new(code::CONTEXT_UNREACHABLE, why.clone())
+                .with("namespace", &ns)
+                .with("error", why)
+        };
         let client = MgmtClient::connect(&self.face_socket).await.map_err(|e| {
-            format!(
+            unreachable(format!(
                 "the daemon at {} is not reachable to adopt {ns}: {e}",
                 self.face_socket
-            )
+            ))
         })?;
         let resp = client
             .security_context_adopt(&link.to_uri(), Some(adoption.lineage()), ADOPT_LIMIT)
             .await
-            .map_err(|e| format!("asking the daemon to adopt {ns}: {e}"))?;
+            .map_err(|e| unreachable(format!("asking the daemon to adopt {ns}: {e}")))?;
         if !resp.is_ok() {
-            return Err(match ndn_ipc::trust_refusal(&resp) {
-                Some(refusal) => format!("the daemon refused to adopt {ns}: {refusal}"),
-                None => format!(
-                    "the daemon refused to adopt {ns} ({}): {}",
-                    resp.status_code, resp.status_text
-                ),
-            });
+            return Err(ndn_ipc::trust_refusal(&resp).unwrap_or_else(|| {
+                TrustRefusal::new(
+                    DAEMON_ANSWER_UNUSABLE,
+                    format!(
+                        "the daemon refused to adopt {ns} ({}): {}",
+                        resp.status_code, resp.status_text
+                    ),
+                )
+            }));
         }
         let info: ndn_cert::report::AdoptedContextInfo = serde_json::from_str(&resp.status_text)
             .map_err(|e| {
-                format!(
-                    "unreadable answer from the daemon ({e}): {}",
-                    resp.status_text
+                TrustRefusal::new(
+                    DAEMON_ANSWER_UNUSABLE,
+                    format!(
+                        "unreadable answer from the daemon ({e}): {}",
+                        resp.status_text
+                    ),
                 )
             })?;
         adopt_told(&self.pib_root, &self.keyring, &info.namespace, info.version);
         if self.holds(&ns, fingerprint, version) {
             Ok(())
         } else {
-            Err(format!(
-                "the daemon adopted {ns} v{}, but the PIB at {} gives this host no such version to \
-                 adopt: check the PIB is the daemon's",
-                info.version,
-                self.pib_root.display()
+            Err(TrustRefusal::new(
+                DAEMON_ANSWER_UNUSABLE,
+                format!(
+                    "the daemon adopted {ns} v{}, but the PIB at {} gives this host no such \
+                     version to adopt: check the PIB is the daemon's",
+                    info.version,
+                    self.pib_root.display()
+                ),
             ))
         }
     }
