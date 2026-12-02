@@ -53,7 +53,7 @@ pub fn load_security(cfg: &ForwarderConfig) -> anyhow::Result<SecurityInit> {
         ),
         None => None,
     };
-    let pib = FilePib::open(&pib_path).ok();
+    let pib = FilePib::open(&pib_path, crate::keeper::process()).ok();
     let chosen = ndn_cert::choose_node_identity(pib.as_ref(), configured.as_ref());
     let Some(identity) = chosen.identity else {
         return Ok(make_ephemeral(cfg, None));
@@ -73,9 +73,9 @@ pub fn load_security(cfg: &ForwarderConfig) -> anyhow::Result<SecurityInit> {
     // minting a key the PIB lacks. An identity chosen from the PIB always
     // has one, so it is only loaded.
     let loaded = if configured.is_some() {
-        boot::load_identity(cfg, &pib_path)
+        boot::load_identity(cfg, &pib_path, crate::keeper::process())
     } else {
-        FilePib::open(&pib_path)
+        FilePib::open(&pib_path, crate::keeper::process())
             .map_err(Into::into)
             .and_then(|pib| SecurityManager::from_pib(&pib, &identity))
             .map(|mgr| Some((mgr, false)))
@@ -162,7 +162,7 @@ pub fn recover_from_pib_error(
         let mut input = String::new();
         let _ = std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut input);
         match input.trim() {
-            "1" => match SecurityManager::auto_init(identity, pib_path) {
+            "1" => match SecurityManager::auto_init(identity, pib_path, crate::keeper::process()) {
                 Ok((mgr, _)) => {
                     eprintln!();
                     eprintln!("  Generated new identity '{identity_uri}' in PIB.");
@@ -267,8 +267,10 @@ mod tests {
         let pib_path = dir.path().join("pib");
         let ident: Name = "/home/bob/laptop".parse().unwrap();
         let node: Name = "/home/bob/node".parse().unwrap();
-        SecurityManager::auto_init(&ident, &pib_path).unwrap();
-        let (created, _) = SecurityManager::auto_init(&node, &pib_path).unwrap();
+        FilePib::create(&pib_path, None, ndn_security::KeyStore::File).unwrap();
+        SecurityManager::auto_init(&ident, &pib_path, crate::keeper::process()).unwrap();
+        let (created, _) =
+            SecurityManager::auto_init(&node, &pib_path, crate::keeper::process()).unwrap();
         let node_key = created.identity_key_name(&node).unwrap();
 
         let mut cfg = ForwarderConfig::default();
@@ -296,9 +298,12 @@ mod tests {
         let pib_path = dir.path().join("pib");
         let ident: Name = "/home/bob/laptop".parse().unwrap();
         let node: Name = "/home/bob/node".parse().unwrap();
-        let (root_mgr, _) = SecurityManager::auto_init(&ident, &pib_path).unwrap();
-        let (node_mgr, _) = SecurityManager::auto_init(&node, &pib_path).unwrap();
-        FilePib::open(&pib_path)
+        FilePib::create(&pib_path, None, ndn_security::KeyStore::File).unwrap();
+        let (root_mgr, _) =
+            SecurityManager::auto_init(&ident, &pib_path, crate::keeper::process()).unwrap();
+        let (node_mgr, _) =
+            SecurityManager::auto_init(&node, &pib_path, crate::keeper::process()).unwrap();
+        FilePib::open(&pib_path, crate::keeper::process())
             .unwrap()
             .set_default_identity(&node)
             .unwrap();

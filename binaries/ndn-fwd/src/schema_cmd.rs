@@ -262,7 +262,12 @@ fn ca_config(args: &[String], namespace: &Name) -> Result<CaTomlConfig> {
 /// CA enforces for it; the link policy is that entry's when it differs from
 /// the held one ([`ndn_namespace::root::schema::plan_update`]).
 fn plan_update(pib_dir: &Path, args: &[String]) -> Result<SchemaUpdate> {
-    let root = schema::root_of(pib_dir, namespace_arg(args)?.as_ref()).map_err(render)?;
+    let root = schema::root_of(
+        pib_dir,
+        crate::keeper::process(),
+        namespace_arg(args)?.as_ref(),
+    )
+    .map_err(render)?;
     let stated = ca_config(args, root.context.namespace())
         .context("nothing was signed")?
         .policy_input()
@@ -508,7 +513,12 @@ async fn data_requires_cut(args: &[String]) -> Result<()> {
         )
     })?;
     let pib_dir = pib_dir(args)?;
-    let root = schema::root_of(&pib_dir, namespace_arg(args)?.as_ref()).map_err(render)?;
+    let root = schema::root_of(
+        &pib_dir,
+        crate::keeper::process(),
+        namespace_arg(args)?.as_ref(),
+    )
+    .map_err(render)?;
     let planned = schema::plan_data_requires_cut(root, &roles);
     let namespace = planned.root.context.namespace().clone();
     let held = planned.root.context.version();
@@ -645,7 +655,7 @@ mod tests {
     /// The admin device `ndn-fwd init` made on the root device: its key and
     /// certificate chain, used here as a remote admin would.
     fn admin_device(root_dev: &Path) -> (Arc<dyn Signer>, Vec<Bytes>) {
-        let pib = FilePib::open(root_dev).unwrap();
+        let pib = FilePib::open(root_dev, crate::keeper::process()).unwrap();
         let desk: Name = "/home/bob/admin/desk".parse().unwrap();
         let key = pib
             .list_keys()
@@ -660,7 +670,7 @@ mod tests {
     /// Whether Data the device `key` (in the PIB `device`) produces under
     /// its identity validates under `keyring`, its chain walked to the root.
     async fn produces(node: &Node, keyring: &Arc<Keyring>, device: &Path, key: &Name) -> bool {
-        let pib = FilePib::open(device).unwrap();
+        let pib = FilePib::open(device, crate::keeper::process()).unwrap();
         let signer = pib.get_signer(key).unwrap();
         let cert = Data::decode(pib.get_issued_cert(key).unwrap().unwrap()).unwrap();
         let cache = Arc::new(CertCache::new());
@@ -732,12 +742,13 @@ mod tests {
         };
         let phone_key: Name = phone.key.parse().unwrap();
         let daemon = root_daemon(&node, root_dev.path());
-        let root = RootStore::open(&FilePib::open(root_dev.path()).unwrap())
-            .unwrap()
-            .unwrap()
-            .signer(None)
-            .await
-            .unwrap();
+        let root =
+            RootStore::open(&FilePib::open(root_dev.path(), crate::keeper::process()).unwrap())
+                .unwrap()
+                .unwrap()
+                .signer(None)
+                .await
+                .unwrap();
 
         // The namespace as an earlier `ndn-fwd init` left it.
         let (_, v1) = ndn_cert::read_stored_context(root_dev.path(), &ns())
@@ -830,7 +841,7 @@ mod tests {
     #[tokio::test]
     async fn data_requires_cut_lists_the_lapsed_keys_it_would_refuse_and_declining_signs_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let pib = FilePib::new(dir.path()).unwrap();
+        let pib = FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         let made = ndn_cert::init_namespace_in_pib(
             &pib,
             &ns(),
@@ -875,7 +886,10 @@ mod tests {
         // The preview: the lapsed member key is named; a plan that lists no
         // role the held version does not names nothing.
         let plan = |roles: &[ndn_cert::roles::Role]| {
-            schema::plan_data_requires_cut(schema::root_of(dir.path(), Some(&ns())).unwrap(), roles)
+            schema::plan_data_requires_cut(
+                schema::root_of(dir.path(), crate::keeper::process(), Some(&ns())).unwrap(),
+                roles,
+            )
         };
         let planned = plan(&[ndn_cert::roles::Role::Member, ndn_cert::roles::Role::Guest]);
         let refused = planned
@@ -916,7 +930,7 @@ mod tests {
             "{refused}"
         );
         assert_eq!(
-            schema::root_of(dir.path(), Some(&ns()))
+            schema::root_of(dir.path(), None, Some(&ns()))
                 .unwrap()
                 .context
                 .version(),

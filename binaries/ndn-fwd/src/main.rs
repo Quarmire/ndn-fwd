@@ -55,6 +55,8 @@ mod face_provision;
 mod face_setup;
 mod host_helpers;
 mod installs;
+mod keeper;
+mod key_cmd;
 // QUIC links: `[[peer]]` and `[[face]] kind = "quic"`.
 #[cfg(feature = "quic")]
 mod links;
@@ -126,7 +128,7 @@ ndn-fwd {version} — standalone NDN forwarder daemon
 USAGE:
   ndn-fwd [OPTIONS]                       run the forwarder
   ndn-fwd init --namespace <ndn-name> [--device <name>] [--pib <dir>]
-               [--force] [--root-store <store>]
+               [--force] [--root-store <store>] [--key-store os-keyring|file]
                [--passphrase-file <path> | --pin-file <path>]
                [--yubikey-slot 9c] [--yubikey-serial <n>]
                [--touch-policy always|cached|never] [--replace-slot]
@@ -167,7 +169,16 @@ USAGE:
                                           terminal; never from the command line.
                                           A yubikey-piv slot that already holds
                                           a key is refused unless --replace-slot
-                                          (its key is destroyed)
+                                          (its key is destroyed). --key-store:
+                                          where the PIB keeps the CA, admin and
+                                          later keys, recorded in
+                                          <pib>/custody.toml: os-keyring (sealed
+                                          by the OS keychain; the default when
+                                          one is reachable) or file (readable by
+                                          every program of this user: a host
+                                          without a login session). With
+                                          neither recorded nor reachable, init
+                                          is refused (no-default-key-store)
   ndn-fwd adopt <anchor-link> [-c <config>] [--pib <dir>]
                                           adopt the namespace an ndn-trust://anchor
                                           link names: the running daemon checks
@@ -398,6 +409,17 @@ USAGE:
                                           file is overwritten first). A
                                           software root cannot move onto a
                                           YubiKey (PIV takes no Ed25519 key)
+  ndn-fwd key protect <key> | --all [--pib <dir>] [-c <config>]
+                                          seal keys kept in files by the OS
+                                          keychain (--all: every key and secret,
+                                          and new keys go there too); the
+                                          plaintext is shredded only once the
+                                          sealed key opens. Copies in backups
+                                          or snapshots are not removed. The
+                                          daemon opens them so at its next start
+  ndn-fwd key store os-keyring|file [--pib <dir>] [-c <config>]
+                                          where the PIB keeps keys made from
+                                          now on; keys made before stay put
   ndn-fwd recovery-kit create --format words|file|yubikey [--out <path>]
                 [--kit-passphrase-file <path>] [--kit-pin-file <path>]
                 [--kit-yubikey-slot 9d] [--kit-yubikey-serial <n>]
@@ -787,10 +809,11 @@ async fn main() -> Result<()> {
         );
         None
     };
-    let pib: Option<Arc<FilePib>> = security_init
-        .pib_path
-        .as_ref()
-        .and_then(|path| FilePib::open(path).ok().map(Arc::new));
+    let pib: Option<Arc<FilePib>> = security_init.pib_path.as_ref().and_then(|path| {
+        FilePib::open(path, crate::keeper::process())
+            .ok()
+            .map(Arc::new)
+    });
     let security_is_ephemeral = security_init.is_ephemeral;
 
     let cs = build_cs(&fwd_config.cs);
@@ -1717,7 +1740,7 @@ mod tests {
     #[test]
     fn adopted_contexts_load_into_the_engine_keyring() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let pib = FilePib::new(dir.path()).expect("pib");
+        let pib = FilePib::create(dir.path(), None, ndn_security::KeyStore::File).expect("pib");
         let ns: ndn_packet::Name = "/home/bob".parse().expect("name");
         futures::executor::block_on(ndn_cert::init_namespace_in_pib(
             &pib,

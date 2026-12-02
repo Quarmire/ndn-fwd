@@ -295,7 +295,7 @@ pub const CACHED_PAGE: u64 = 200;
 /// and the keys whose authority over data ended that it should end.
 pub fn read_roots(pib: &Path) -> Result<Vec<RootFacts>, Failure> {
     use ndn_namespace::root::{end_keys, key, kit};
-    let statuses = key::open(pib)?.status(None)?;
+    let statuses = key::open(pib, crate::keeper::process())?.status(None)?;
     if statuses.is_empty() {
         return Ok(Vec::new());
     }
@@ -303,7 +303,7 @@ pub fn read_roots(pib: &Path) -> Result<Vec<RootFacts>, Failure> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    let pending = end_keys::pending_all(pib, now)?;
+    let pending = end_keys::pending_all(pib, crate::keeper::process(), now)?;
     Ok(statuses
         .into_iter()
         .map(|status| {

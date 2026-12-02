@@ -19,6 +19,10 @@ peek    = ["tokio/fs"]
 put     = []
 send    = []
 recv    = []
+# Keys sealed by the OS keychain open in the tools ([`keeper::process`]):
+# Secret Service / Keychain / Credential Manager. Without it a key kept in
+# the keychain is refused `key-store-not-built`.
+os-keyring = ["dep:ndn-keychain"]
 
 [dependencies]
 portable-atomic = { workspace = true }
@@ -28,6 +32,7 @@ ndn-ipc        = { workspace = true }
 ndn-ipc-shm    = { workspace = true }
 ndn-packet     = { workspace = true, features = ["std"] }
 ndn-security   = { workspace = true }
+ndn-keychain   = { workspace = true, optional = true }
 ndn-transport  = { workspace = true }
 tokio          = { workspace = true, features = ["rt", "sync", "time"] }
 anyhow         = { workspace = true }

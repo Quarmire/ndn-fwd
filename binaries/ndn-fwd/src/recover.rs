@@ -330,6 +330,8 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             from_held: args.iter().any(|a| a == "--from-held"),
             root,
             recertify,
+            keeper: crate::keeper::process(),
+            key_store: crate::onboard::key_store_arg(args)?,
         },
         &daemon,
         &Secrets { args },
@@ -612,8 +614,12 @@ pub(crate) async fn run_recertify(args: &[String]) -> Result<()> {
         .map(read_certificate)
         .collect::<Result<Vec<_>>>()?;
     let pib_dir = pib_dir(args)?;
-    let (namespace, cuts) =
-        recover::cut_keys(&pib_dir, namespace_arg(args)?.as_ref()).map_err(render)?;
+    let (namespace, cuts) = recover::cut_keys(
+        &pib_dir,
+        crate::keeper::process(),
+        namespace_arg(args)?.as_ref(),
+    )
+    .map_err(render)?;
     println!("# ndn-fwd recertify");
     println!("namespace      = {namespace}");
     if cuts.is_empty() {
@@ -637,9 +643,14 @@ pub(crate) async fn run_recertify(args: &[String]) -> Result<()> {
             return Ok(());
         }
     }
-    let (namespace, done) = recover::recertify(&pib_dir, Some(&namespace), &certificates)
-        .await
-        .map_err(render)?;
+    let (namespace, done) = recover::recertify(
+        &pib_dir,
+        crate::keeper::process(),
+        Some(&namespace),
+        &certificates,
+    )
+    .await
+    .map_err(render)?;
     print_recertified(&done, &pib_dir, "the CA");
     if done.issued.is_empty() && done.unheld.is_empty() && done.no_key_digest.is_empty() {
         println!("# Every key revoked with a cut is certified by the CA of {namespace} already;");

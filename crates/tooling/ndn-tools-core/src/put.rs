@@ -38,14 +38,26 @@ pub struct PutParams {
     pub quiet: bool,
 }
 
-/// A signing key held in a PIB directory.
-#[derive(Debug, Clone)]
+/// A signing key held in a PIB directory, opened with the process's keeper
+/// (a key sealed by the OS keychain opens through it).
+#[derive(Clone)]
 pub struct PibKey {
     pub pib: std::path::PathBuf,
     /// The identity whose default key signs; `None`: the identity the Data
     /// name chooses — this device's identity in the trusted prefix covering
     /// it ([`ndn_security::SecurityManager::signer_for`]).
     pub identity: Option<String>,
+    pub keeper: Option<Arc<dyn ndn_security::SecretKeeper>>,
+}
+
+impl std::fmt::Debug for PibKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PibKey")
+            .field("pib", &self.pib)
+            .field("identity", &self.identity)
+            .field("keeper", &self.keeper.is_some())
+            .finish()
+    }
 }
 
 impl PibKey {
@@ -55,7 +67,7 @@ impl PibKey {
     /// prefix's root or CA key, never another prefix's key). Refused with
     /// which prefix and what to do when none may sign it.
     pub fn signer_for(&self, name: &Name) -> Result<Arc<dyn Signer>> {
-        let pib = ndn_security::FilePib::open(&self.pib)
+        let pib = ndn_security::FilePib::open(&self.pib, self.keeper.clone())
             .map_err(|e| anyhow::anyhow!("open PIB {}: {e}", self.pib.display()))?;
         let Some(id) = &self.identity else {
             let mgr = ndn_security::SecurityManager::new();

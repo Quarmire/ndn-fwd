@@ -40,7 +40,10 @@ async fn custodian_signed_command_authorized_by_strict_ndn_fwd() {
     let conf = dir.path().join("fwd.toml");
 
     // 1. Operator identity → FilePib (self-signed cert = ndn-fwd's anchor).
-    let kc = KeyChain::open_or_create(&anchor_pib, "/op/alice").expect("create operator identity");
+    // The operator's PIB keeps its keys in files (no keychain in tests).
+    FilePib::create(&anchor_pib, None, ndn_security::KeyStore::File).expect("operator PIB");
+    let kc =
+        KeyChain::open_or_create(&anchor_pib, "/op/alice", None).expect("create operator identity");
     let key_name = kc.key_name().clone();
     let signer: Arc<dyn Signer> = kc.signer().expect("operator signer");
     let sig_type = signer.sig_type();
@@ -151,7 +154,7 @@ async fn custodian_command_keylocator_names_the_key_or_its_cert() {
         .append_version(0);
     assert_ne!(key_name, cert_name, "key and cert names must differ");
 
-    let pib = FilePib::new(&anchor_pib).expect("pib");
+    let pib = FilePib::create(&anchor_pib, None, ndn_security::KeyStore::File).expect("pib");
     let signer = pib.generate_ed25519(&key_name).expect("gen key");
     let pubkey = signer.public_key().expect("pubkey");
     let cert_wire = encode_cert_data(&cert_name, &pubkey, &signer, 0, u64::MAX)

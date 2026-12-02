@@ -705,7 +705,8 @@ mod tests {
     #[tokio::test]
     async fn a_running_ca_makes_lists_and_withdraws_codes() {
         let dir = tempfile::tempdir().unwrap();
-        let pib = ndn_security::FilePib::new(dir.path()).unwrap();
+        let pib =
+            ndn_security::FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         let ns: Name = "/home/bob".parse().unwrap();
         ndn_cert::init_namespace_in_pib(&pib, &ns, "desk", false, &ndn_cert::NewRootStore::File)
             .await

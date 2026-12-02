@@ -2977,7 +2977,6 @@ dependencies = [
  "futures",
  "getrandom 0.2.17",
  "hkdf 0.13.0",
- "keyring",
  "libc",
  "ndn-packet",
  "ndn-security",
@@ -3365,6 +3364,7 @@ dependencies = [
  "ndn-invite",
  "ndn-ipc",
  "ndn-ipc-shm",
+ "ndn-keychain",
  "ndn-link",
  "ndn-mgmt",
  "ndn-mgmt-wire",
@@ -3540,6 +3540,18 @@ dependencies = [
  "ndn-transport",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "ndn-keychain"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "dbus-secret-service",
+ "keyring",
+ "ndn-security",
+ "security-framework 3.7.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -4071,6 +4083,7 @@ dependencies = [
  "ndn-cert",
  "ndn-ipc",
  "ndn-ipc-shm",
+ "ndn-keychain",
  "ndn-packet",
  "ndn-security",
  "ndn-transport",
@@ -4109,6 +4122,7 @@ dependencies = [
  "clap",
  "futures",
  "ndn-cert",
+ "ndn-keychain",
  "ndn-packet",
  "ndn-security",
  "ndn-trust-envelope",
@@ -4141,9 +4155,11 @@ dependencies = [
  "ndn-cert",
  "ndn-config",
  "ndn-ipc",
+ "ndn-keychain",
  "ndn-mgmt-wire",
  "ndn-namespace",
  "ndn-packet",
+ "ndn-security",
  "ndn-trust-envelope",
  "ratatui",
  "serde",

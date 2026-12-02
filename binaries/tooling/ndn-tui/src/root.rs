@@ -431,6 +431,10 @@ pub async fn run(
                     device: name,
                     force: false,
                     root: store_choice(store),
+                    keeper: crate::keeper::process(),
+                    // What the key storage records; with nothing recorded,
+                    // a reachable keychain, else refused and said how.
+                    key_store: None,
                 },
                 secrets,
             )
@@ -488,6 +492,8 @@ pub async fn run(
                     // person to check each cut: `ndn-fwd recertify` shows
                     // them and asks.
                     recertify: Recertify::No,
+                    keeper: crate::keeper::process(),
+                    key_store: None,
                 },
                 &device,
                 secrets,
@@ -547,7 +553,13 @@ pub async fn run(
                     })?,
                 }),
             };
-            let planned = revoke::plan(pib, &name, Some(&namespace), given)?;
+            let planned = revoke::plan(
+                pib,
+                crate::keeper::process(),
+                &name,
+                Some(&namespace),
+                given,
+            )?;
             let done = revoke::revoke(planned, &name, pib, &device, secrets).await?;
             RootDone::Revoked {
                 namespace: done.namespace.to_string(),
@@ -567,7 +579,13 @@ pub async fn run(
                 .iter()
                 .map(|path| read_cut_file(path))
                 .collect::<Result<Vec<_>, _>>()?;
-            let planned = end_keys::plan(pib, Some(&namespace), files, now_ms())?;
+            let planned = end_keys::plan(
+                pib,
+                crate::keeper::process(),
+                Some(&namespace),
+                files,
+                now_ms(),
+            )?;
             let without_cut = planned
                 .without_cut
                 .iter()
@@ -595,6 +613,7 @@ pub async fn run(
             let done = kit::create(
                 KitRequest {
                     pib_dir: pib.to_path_buf(),
+                    keeper: crate::keeper::process(),
                     namespace: Some(namespace),
                     format,
                     out,
@@ -630,7 +649,15 @@ pub async fn run(
             }
         }
         RootOp::KitRevoke { namespace, key } => {
-            let done = kit::revoke(pib, &key, Some(&namespace), &device, secrets).await?;
+            let done = kit::revoke(
+                pib,
+                crate::keeper::process(),
+                &key,
+                Some(&namespace),
+                &device,
+                secrets,
+            )
+            .await?;
             RootDone::KitRevoked {
                 namespace: done.namespace.to_string(),
                 key: done.key.to_string(),
@@ -640,7 +667,7 @@ pub async fn run(
             }
         }
         RootOp::MoveRoot { namespace, to } => {
-            let moved = key::open(pib)?
+            let moved = key::open(pib, crate::keeper::process())?
                 .move_to(Some(&namespace), to, secrets)
                 .await?;
             RootDone::RootMoved {
@@ -654,7 +681,7 @@ pub async fn run(
             namespace,
             accept_narrowing,
         } => {
-            let root = schema::root_of(pib, Some(&namespace))?;
+            let root = schema::root_of(pib, crate::keeper::process(), Some(&namespace))?;
             let stated = stated_policy(config, &namespace)?;
             let planned = schema::plan_update(root, &stated, accept_narrowing)?;
             let done = schema::update(planned, pib, &device, secrets).await?;
@@ -730,7 +757,7 @@ pub fn preview_schema(
     namespace: &Name,
     config: Option<&ForwarderConfig>,
 ) -> Result<SchemaPreview, Failure> {
-    let root = schema::root_of(pib, Some(namespace))?;
+    let root = schema::root_of(pib, crate::keeper::process(), Some(namespace))?;
     let held = root.context.version();
     let stated = stated_policy(config, namespace)?;
     let planned = schema::plan_update(root, &stated, true)?;

@@ -162,7 +162,7 @@ mod tests {
     #[tokio::test]
     async fn serves_its_certificates_but_never_a_revoked_one() {
         let dir = tempfile::tempdir().unwrap();
-        let pib = FilePib::new(dir.path()).unwrap();
+        let pib = FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         let ns = ndn_cert::init_namespace_in_pib(
             &pib,
             &"/home/bob".parse().unwrap(),

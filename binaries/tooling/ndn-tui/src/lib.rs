@@ -14,6 +14,7 @@ pub mod app;
 pub mod daemon;
 pub mod driver;
 pub mod exec;
+pub mod keeper;
 pub mod live;
 pub mod model;
 pub mod root;

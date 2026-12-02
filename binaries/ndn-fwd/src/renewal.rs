@@ -55,7 +55,7 @@ mod tests {
 
     /// The certificate the PIB at `pib` stores for `key`.
     fn stored(pib: &std::path::Path, key: &Name) -> Certificate {
-        let pib = FilePib::open(pib).unwrap();
+        let pib = FilePib::open(pib, crate::keeper::process()).unwrap();
         let wire = pib.get_issued_cert(key).unwrap().unwrap();
         Certificate::decode(&Data::decode(wire).unwrap()).unwrap()
     }
@@ -99,7 +99,7 @@ mod tests {
             after.name, before.name,
             "a renewed certificate has its own name"
         );
-        let pib = FilePib::open(device.path()).unwrap();
+        let pib = FilePib::open(device.path(), crate::keeper::process()).unwrap();
         assert_eq!(
             pib.valid_cert_wires(&key).unwrap().len(),
             2,
@@ -218,7 +218,7 @@ mod tests {
         );
         admin.ns.notify_certificates_changed();
         tokio::time::sleep(Duration::from_secs(4)).await;
-        let pib = FilePib::open(device.path()).unwrap();
+        let pib = FilePib::open(device.path(), crate::keeper::process()).unwrap();
         assert!(
             pib.valid_cert_wires(&key).unwrap().len() <= 2,
             "renewed at most once"

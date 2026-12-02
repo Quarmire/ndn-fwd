@@ -70,10 +70,15 @@ pub(crate) async fn prepare_all(cas: &[CaTomlConfig], pib_root: &Path) -> Result
             .map_err(|r| refused(&r))
             .with_context(about)?;
         prepared.push(
-            PreparedCa::prepare(host, Arc::new(contexts.clone()), None)
-                .await
-                .map_err(|r| refused(&r))
-                .with_context(about)?,
+            PreparedCa::prepare(
+                host,
+                Arc::new(contexts.clone()),
+                None,
+                crate::keeper::process(),
+            )
+            .await
+            .map_err(|r| refused(&r))
+            .with_context(about)?,
         );
     }
     Ok(prepared)
@@ -207,7 +212,7 @@ mod tests {
         ApprovalStore,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let pib = FilePib::new(dir.path()).unwrap();
+        let pib = FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         let ns: ndn_packet::Name = "/home/bob".parse().unwrap();
         // An admin asks without an invite: the policy from before members
         // were confirmed (approval needs no invite).

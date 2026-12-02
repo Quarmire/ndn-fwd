@@ -65,23 +65,25 @@ fn own_lapse_lines(
     pending: &[end_keys::Pending],
     now: u64,
 ) -> Result<Vec<String>, RootError> {
-    Ok(end_keys::lapsed_own_keys(pib_dir, now)?
-        .into_iter()
-        .filter(|own| {
-            !pending
-                .iter()
-                .any(|p| p.ending.iter().any(|e| e.key == own.key))
-        })
-        .map(|own| {
-            format!(
-                "own_key        = {}: this device's certificate lapsed at {}: Data it signs is \
+    Ok(
+        end_keys::lapsed_own_keys(pib_dir, crate::keeper::process(), now)?
+            .into_iter()
+            .filter(|own| {
+                !pending
+                    .iter()
+                    .any(|p| p.ending.iter().any(|e| e.key == own.key))
+            })
+            .map(|own| {
+                format!(
+                    "own_key        = {}: this device's certificate lapsed at {}: Data it signs is \
                  refused until it is re-enrolled (ask the owner of the namespace for a new \
                  invite, then `ndn-fwd enroll <invite-link>`)",
-                own.key,
-                format_when(own.not_after)
-            )
-        })
-        .collect())
+                    own.key,
+                    format_when(own.not_after)
+                )
+            })
+            .collect(),
+    )
 }
 
 /// `ndn-fwd status`: the roots this PIB holds, their held versions, the
@@ -89,7 +91,7 @@ fn own_lapse_lines(
 pub(crate) fn run_status(args: &[String]) -> Result<()> {
     let pib_dir = pib_dir(args)?;
     let now = now_ms();
-    let pending = end_keys::pending_all(&pib_dir, now).map_err(render)?;
+    let pending = end_keys::pending_all(&pib_dir, crate::keeper::process(), now).map_err(render)?;
     println!("# ndn-fwd status");
     println!("pib            = {}", pib_dir.display());
     if pending.is_empty() {
@@ -107,6 +109,9 @@ pub(crate) fn run_status(args: &[String]) -> Result<()> {
         println!("notice         = {notice}");
     }
     for line in own_lapse_lines(&pib_dir, &pending, now).map_err(render)? {
+        println!("{line}");
+    }
+    for line in crate::key_cmd::custody_lines(&pib_dir) {
         println!("{line}");
     }
     print_keys_to_end(&pib_dir);
@@ -141,8 +146,14 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     for path in flag_values(args, "--cut") {
         files.push(read_cut_file(path, "end-keys")?);
     }
-    let planned = end_keys::plan(&pib_dir, namespace.as_ref(), files, now_ms())
-        .map_err(|e| cut_refused(e, "end-keys"))?;
+    let planned = end_keys::plan(
+        &pib_dir,
+        crate::keeper::process(),
+        namespace.as_ref(),
+        files,
+        now_ms(),
+    )
+    .map_err(|e| cut_refused(e, "end-keys"))?;
     let ns = planned.root.context.namespace().clone();
     let held = planned.root.context.version();
     println!("# ndn-fwd end-keys");
@@ -255,7 +266,7 @@ mod tests {
     #[test]
     fn status_notes_a_held_root_context_that_lists_only_guest() {
         let dir = tempfile::tempdir().unwrap();
-        let pib = FilePib::new(dir.path()).unwrap();
+        let pib = FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         let made = futures::executor::block_on(ndn_cert::init_namespace_in_pib(
             &pib,
             &ns(),
@@ -265,7 +276,8 @@ mod tests {
         ))
         .unwrap();
 
-        let pending = end_keys::pending_all(dir.path(), now_ms()).unwrap();
+        let pending =
+            end_keys::pending_all(dir.path(), crate::keeper::process(), now_ms()).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(
             pending[0].data_requires_cut,
@@ -288,7 +300,8 @@ mod tests {
         .expect("a change");
         persist_context(dir.path(), &bump.context, &bump.data).unwrap();
 
-        let pending = end_keys::pending_all(dir.path(), now_ms()).unwrap();
+        let pending =
+            end_keys::pending_all(dir.path(), crate::keeper::process(), now_ms()).unwrap();
         assert_eq!(pending[0].version, 2);
         assert_eq!(pending[0].data_requires_cut, ["guest"]);
         assert_eq!(
@@ -310,7 +323,7 @@ mod tests {
         // The owner's root device makes the namespace.
         let owner = tempfile::tempdir().unwrap();
         let made = futures::executor::block_on(ndn_cert::init_namespace_in_pib(
-            &FilePib::new(owner.path()).unwrap(),
+            &FilePib::create(owner.path(), None, ndn_security::KeyStore::File).unwrap(),
             &ns(),
             "desk",
             false,
@@ -322,7 +335,7 @@ mod tests {
         // member keys: one whose only certificate was valid for a
         // millisecond, one with a certificate good for a day.
         let dir = tempfile::tempdir().unwrap();
-        let pib = FilePib::new(dir.path()).unwrap();
+        let pib = FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         persist_context(dir.path(), &made.init.context, &made.init.context_data).unwrap();
         let mgr = ndn_security::SecurityManager::new();
         let ca: Name = "/home/bob/CA/KEY/ca".parse().unwrap();
@@ -335,7 +348,8 @@ mod tests {
             pib.store_cert(&key, &cert).unwrap();
         }
 
-        let pending = end_keys::pending_all(dir.path(), now_ms()).unwrap();
+        let pending =
+            end_keys::pending_all(dir.path(), crate::keeper::process(), now_ms()).unwrap();
         assert!(pending.is_empty(), "a member PIB holds no root");
         let lines = own_lapse_lines(dir.path(), &pending, now_ms() + 60_000).unwrap();
         assert_eq!(lines.len(), 1, "{lines:?}");

@@ -278,7 +278,7 @@ fn parse_name(s: &str) -> StepResult<Name> {
 /// The fingerprint of `key` in `pib` (SHA-256 of the public key its
 /// certificate carries), as `ndn-ctl link list` shows link keys.
 fn fingerprint(pib: &Path, key: &str) -> StepResult<String> {
-    let pib = FilePib::open(pib).map_err(|e| format!("{}: {e}", pib.display()))?;
+    let pib = FilePib::open(pib, None).map_err(|e| format!("{}: {e}", pib.display()))?;
     let cert = pib
         .certs(&parse_name(key)?)
         .map_err(|e| format!("{key}: {e}"))?
@@ -293,7 +293,7 @@ fn fingerprint(pib: &Path, key: &str) -> StepResult<String> {
 
 /// The key `identity` holds in `pib`.
 fn identity_key(pib: &Path, identity: &str) -> StepResult<String> {
-    let pib = FilePib::open(pib).map_err(|e| format!("{}: {e}", pib.display()))?;
+    let pib = FilePib::open(pib, None).map_err(|e| format!("{}: {e}", pib.display()))?;
     let keys = pib
         .identity_keys(&parse_name(identity)?)
         .map_err(|e| format!("{identity}: {e}"))?;

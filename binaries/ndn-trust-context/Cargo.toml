@@ -19,7 +19,7 @@ path = "src/main.rs"
 [features]
 default = ["os-keyring"]
 # `--sign-key` naming a namespace root kept in the OS keychain / on a YubiKey.
-os-keyring = ["ndn-cert/os-keyring"]
+os-keyring = ["dep:ndn-keychain"]
 yubikey-piv = ["ndn-cert/yubikey-piv"]
 
 [dependencies]
@@ -32,6 +32,7 @@ qrcode       = { version = "0.14", default-features = false, features = ["svg"] 
 clap         = { version = "4", features = ["derive"] }
 anyhow       = { workspace = true }
 futures      = { workspace = true }
+ndn-keychain = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

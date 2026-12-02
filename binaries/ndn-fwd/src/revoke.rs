@@ -362,8 +362,14 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         .map(|path| given_cut(args, path, "revoke"))
         .transpose()?;
     let pib_dir = pib_dir(args)?;
-    let planned = root::revoke::plan(&pib_dir, &name, namespace_arg(args)?.as_ref(), cut)
-        .map_err(plan_refused)?;
+    let planned = root::revoke::plan(
+        &pib_dir,
+        crate::keeper::process(),
+        &name,
+        namespace_arg(args)?.as_ref(),
+        cut,
+    )
+    .map_err(plan_refused)?;
     let held = planned.root.context.version();
     if planned.adding.is_empty() {
         println!("# ndn-fwd revoke");
@@ -485,7 +491,7 @@ mod tests {
         name: &Name,
         cut: Option<GivenCut>,
     ) -> ndn_cert::ContextBump {
-        let plan = plan(root_dev, name, None, cut).unwrap();
+        let plan = plan(root_dev, None, name, None, cut).unwrap();
         let root = plan.root.store.signer(None).await.unwrap();
         let cuts: Vec<RevocationCut> = plan.cut.iter().map(|f| f.cut.clone()).collect();
         ndn_cert::bump_context_revoking(root.as_ref(), &plan.root.data, &plan.keys, &cuts)
@@ -576,7 +582,7 @@ mod tests {
         };
         let refused = |path: &str| {
             let given = given_cut(&args(&["--lost", lost]), path, "revoke").unwrap();
-            let e = plan(root_dev.path(), &identity, None, Some(given))
+            let e = plan(root_dev.path(), None, &identity, None, Some(given))
                 .err()
                 .expect("refused");
             assert!(e.is(code::CUT_REFUSED), "{path}: {e:?}");
@@ -596,7 +602,7 @@ mod tests {
 
         let at_loss = write("ok.cut", cut_file(&key, Some(lost_ms)).encode());
         let given = given_cut(&args(&["--lost", lost]), &at_loss, "revoke").unwrap();
-        assert!(plan(root_dev.path(), &identity, None, Some(given)).is_ok());
+        assert!(plan(root_dev.path(), None, &identity, None, Some(given)).is_ok());
         assert!(given_cut(&args(&["--lost", "next week"]), &at_loss, "revoke").is_err());
         assert!(
             given_cut(
@@ -621,11 +627,11 @@ mod tests {
         let held = node.admin.ns.keyring().contexts().pop().unwrap();
         ndn_cert::persist_context(device.path(), &held, &node.context_data).unwrap();
         assert!(
-            plan(device.path(), &identity, None, None).is_err(),
+            plan(device.path(), None, &identity, None, None).is_err(),
             "not the root device"
         );
 
-        let planned = plan(root_dev.path(), &identity, None, None).unwrap();
+        let planned = plan(root_dev.path(), None, &identity, None, None).unwrap();
         assert_eq!(
             (planned.keys.clone(), planned.adding),
             (vec![key.clone()], vec![key])
@@ -638,7 +644,7 @@ mod tests {
             "/home/alice/member/phone/KEY/k",
         ] {
             assert!(
-                plan(root_dev.path(), &name.parse().unwrap(), None, None).is_err(),
+                plan(root_dev.path(), None, &name.parse().unwrap(), None, None).is_err(),
                 "{name}"
             );
         }
@@ -685,7 +691,7 @@ mod tests {
             .unwrap();
         assert_eq!(stored.version(), 2);
         assert!(
-            plan(root_dev.path(), &key, None, None)
+            plan(root_dev.path(), None, &key, None, None)
                 .unwrap()
                 .adding
                 .is_empty()

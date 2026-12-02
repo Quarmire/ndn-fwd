@@ -119,7 +119,8 @@ async fn verify_response(
     // The KeyLocator names the key (or one of its certificates); the anchor
     // is a certificate of that key (NDN Certificate Format v2).
     let locator_key = key_name_of(key_name.as_ref());
-    let pib = FilePib::open(pib_path)
+    // Anchors only: no key is opened, so no keeper.
+    let pib = FilePib::open(pib_path, None)
         .with_context(|| format!("open trust-anchor PIB {}", pib_path.display()))?;
     let anchors = pib.trust_anchors().context("load PIB trust anchors")?;
     let cert = anchors

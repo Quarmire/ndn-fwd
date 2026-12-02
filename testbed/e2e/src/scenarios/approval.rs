@@ -286,7 +286,8 @@ fn sign_old_namespace_version(cx: &mut Cx<'_>) -> StepResult<u64> {
         .map_err(err)?;
     rt.block_on(async move {
         let ns: Name = NS.parse().map_err(err)?;
-        let pib = FilePib::open(&pib_dir).map_err(err)?;
+        // The testbed's PIBs keep their keys in files: no keeper.
+        let pib = FilePib::open(&pib_dir, None).map_err(err)?;
         let store = RootStore::open(&pib)
             .map_err(err)?
             .ok_or("the root's PIB holds no root store")?;

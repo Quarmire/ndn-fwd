@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use ndn_cert::{NodeIdentitySource, RequestStore};
-use ndn_namespace::{Activation, Detail, KeyUnavailable, KeyVault, detail_code};
+use ndn_namespace::{Activation, Detail, KeyVault, detail_code};
 use ndn_packet::{Data, Name};
-use ndn_security::{Certificate, FilePib, PibError, Signer};
+use ndn_security::{Certificate, FilePib, KeyUnavailable, PibError, Signer};
 
 use crate::active_identity::ActiveIdentity;
 
@@ -38,7 +38,7 @@ pub(crate) struct PibVault {
 
 impl PibVault {
     fn open(&self) -> Result<FilePib, PibError> {
-        FilePib::open(&self.pib_root)
+        FilePib::open(&self.pib_root, crate::keeper::process())
     }
 
     fn unreadable(&self, e: PibError) -> String {
@@ -67,7 +67,7 @@ impl KeyVault for PibVault {
     /// daemon runs on (configured, or chosen as a root device's or the first
     /// enrolled identity): an enrollment never records a default beside it.
     fn default_identity(&self) -> Result<Option<Name>, String> {
-        let pib = FilePib::new(&self.pib_root)
+        let pib = FilePib::new(&self.pib_root, crate::keeper::process())
             .map_err(|e| format!("cannot open the PIB {}: {e}", self.pib_root.display()))?;
         Ok(pib
             .get_default_identity()
@@ -84,9 +84,19 @@ impl KeyVault for PibVault {
         RequestStore::open(self.pib_root.join(REQUESTS_DIR)).map_err(|e| e.to_string())
     }
 
+    /// A new key, where the PIB's policy for new keys says (the OS keychain
+    /// or a file); unset without a keychain, refused `no-default-key-store`
+    /// with what to do.
     fn generate(&self, key: &Name) -> Result<Arc<dyn Signer>, String> {
-        let pib = FilePib::new(&self.pib_root).map_err(|e| e.to_string())?;
-        let generated = pib.generate_ed25519(key).map_err(|e| e.to_string())?;
+        let pib =
+            FilePib::new(&self.pib_root, crate::keeper::process()).map_err(|e| e.to_string())?;
+        let generated = pib.generate_ed25519(key).map_err(|e| match e {
+            PibError::KeyStore(refused) => {
+                let refusal = ndn_cert::report::key_store_refusal(&refused);
+                format!("{}: {}", refusal.code, refusal.reason)
+            }
+            e => e.to_string(),
+        })?;
         Ok(Arc::new(generated))
     }
 
@@ -102,8 +112,7 @@ impl KeyVault for PibVault {
                 self.pib_root.display()
             ))
         })?;
-        pib.get_signer(key)
-            .map_err(|e| KeyUnavailable::Gone(format!("gone from the PIB ({e})")))
+        pib.get_signer(key).map_err(KeyUnavailable::from_pib)
     }
 
     fn discard(&self, key: &Name) -> Result<(), String> {

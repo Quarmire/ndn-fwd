@@ -567,7 +567,8 @@ mod tests {
     #[tokio::test]
     async fn a_running_namespace_ca_shows_its_ca_key_on_links() {
         let dir = tempfile::tempdir().unwrap();
-        let pib = ndn_security::FilePib::new(dir.path()).unwrap();
+        let pib =
+            ndn_security::FilePib::create(dir.path(), None, ndn_security::KeyStore::File).unwrap();
         let ns: Name = "/home/bob".parse().unwrap();
         ndn_cert::init_namespace_in_pib(&pib, &ns, "desk", false, &ndn_cert::NewRootStore::File)
             .await

@@ -325,7 +325,7 @@ impl ndn_mgmt::TrustAdminMgmtBackend for TrustAdmin {
         self.signing.as_ref().map(|s| {
             let (key, ephemeral) = s.current();
             // A self-signed key certificate that never expires reports none.
-            let valid_until = ndn_security::FilePib::open(&self.pib_root)
+            let valid_until = ndn_security::FilePib::open(&self.pib_root, crate::keeper::process())
                 .and_then(|pib| pib.get_cert(&key))
                 .ok()
                 .map(|cert| cert.valid_until)

@@ -462,7 +462,8 @@ async fn main() -> Result<()> {
         anyhow!("--device {device} needs --pib: the daemon's PIB directory holding its key")
     })?;
 
-    let pib = FilePib::open(pib_dir).map_err(|e| anyhow!("open PIB {pib_dir}: {e}"))?;
+    let pib = FilePib::open(pib_dir, ndn_tools_core::keeper::process())
+        .map_err(|e| anyhow!("open PIB {pib_dir}: {e}"))?;
     let keys = SecurityManager::from_pib(&pib, &device).map_err(|e| {
         anyhow!("PIB {pib_dir}: {e}; enroll this device as {device} first (`ndn-fwd enroll`)")
     })?;
@@ -1975,7 +1976,7 @@ mod tests {
                 .expect("after the epoch")
                 .as_nanos()
         ));
-        let pib = FilePib::new(&dir).expect("a PIB");
+        let pib = FilePib::create(&dir, None, ndn_security::KeyStore::File).expect("a PIB");
         let (root_key, device_key) = (n("/alice/KEY/root"), n("/alice/member/laptop/KEY/d1"));
         let root_signer = pib.generate_ed25519(&root_key).expect("root key");
         let device_signer = pib.generate_ed25519(&device_key).expect("device key");

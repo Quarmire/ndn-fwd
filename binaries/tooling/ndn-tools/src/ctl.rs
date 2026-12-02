@@ -316,7 +316,7 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
 
     if let Some(identity_str) = &cli.identity {
         let pib_path = expand_tilde(&cli.pib);
-        let pib = ndn_security::FilePib::open(&pib_path)
+        let pib = ndn_security::FilePib::open(&pib_path, ndn_tools_core::keeper::process())
             .with_context(|| format!("Cannot open PIB at '{}'", pib_path.display()))?;
         let identity: ndn_packet::Name = identity_str
             .parse()
@@ -640,7 +640,11 @@ fn run_security(action: &SecurityAction) -> anyhow::Result<()> {
             let identity: ndn_packet::Name = name
                 .parse()
                 .map_err(|e| anyhow::anyhow!("bad identity name: {e}"))?;
-            let (mgr, generated) = SecurityManager::auto_init(&identity, &pib_path)?;
+            let (mgr, generated) = SecurityManager::auto_init(
+                &identity,
+                &pib_path,
+                ndn_tools_core::keeper::process(),
+            )?;
             if generated {
                 println!("Generated new identity: {name}");
                 println!("  PIB: {}", pib_path.display());
@@ -653,7 +657,7 @@ fn run_security(action: &SecurityAction) -> anyhow::Result<()> {
 
         SecurityAction::Trust { cert_file, pib } => {
             let pib_path = expand_tilde(pib);
-            let pib = FilePib::open(&pib_path)
+            let pib = FilePib::open(&pib_path, ndn_tools_core::keeper::process())
                 .map_err(|e| anyhow::anyhow!("Cannot open PIB at '{}': {e}", pib_path.display()))?;
             let data = std::fs::read(cert_file)
                 .map_err(|e| anyhow::anyhow!("Cannot read '{cert_file}': {e}"))?;
@@ -683,7 +687,7 @@ fn run_security(action: &SecurityAction) -> anyhow::Result<()> {
 
         SecurityAction::Export { name, output, pib } => {
             let pib_path = expand_tilde(pib);
-            let pib = FilePib::open(&pib_path)
+            let pib = FilePib::open(&pib_path, ndn_tools_core::keeper::process())
                 .map_err(|e| anyhow::anyhow!("Cannot open PIB at '{}': {e}", pib_path.display()))?;
             let key_name = if let Some(n) = name {
                 n.parse()
@@ -710,7 +714,7 @@ fn run_security(action: &SecurityAction) -> anyhow::Result<()> {
 
         SecurityAction::Info { pib } => {
             let pib_path = expand_tilde(pib);
-            let pib = FilePib::open(&pib_path)
+            let pib = FilePib::open(&pib_path, ndn_tools_core::keeper::process())
                 .map_err(|e| anyhow::anyhow!("Cannot open PIB at '{}': {e}", pib_path.display()))?;
             let keys = pib.list_keys()?;
             let anchors = pib.list_anchors()?;

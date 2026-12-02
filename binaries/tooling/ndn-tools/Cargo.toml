@@ -60,6 +60,13 @@ path = "src/mgmt_notification_fetch.rs"
 name = "ndn-safebag-witness"
 path = "src/safebag_witness.rs"
 
+[features]
+default = ["os-keyring"]
+# Keys sealed by the OS keychain open in the tools (Secret Service / Keychain /
+# Credential Manager). Without it a key kept in the keychain is refused
+# `key-store-not-built`.
+os-keyring = ["ndn-tools-core/os-keyring"]
+
 [dependencies]
 ndn-tools-core = { workspace = true, features = ["ping", "traceroute", "iperf", "peek", "put"] }
 ndn-engine     = { workspace = true }

@@ -96,7 +96,7 @@ mod tests {
                 .is_none()
         );
 
-        let pib = FilePib::open(root_dev.path()).unwrap();
+        let pib = FilePib::open(root_dev.path(), crate::keeper::process()).unwrap();
         let root = RootStore::open(&pib)
             .unwrap()
             .unwrap()

@@ -97,8 +97,14 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     let key = parse(target)?;
     let names = full_names.iter().map(parse).collect::<Result<Vec<_>>>()?;
     let pib_dir = pib_dir(args)?;
-    let planned = root::readmit::plan(&pib_dir, &key, &names, namespace_arg(args)?.as_ref())
-        .map_err(plan_refused)?;
+    let planned = root::readmit::plan(
+        &pib_dir,
+        crate::keeper::process(),
+        &key,
+        &names,
+        namespace_arg(args)?.as_ref(),
+    )
+    .map_err(plan_refused)?;
     let held = planned.root.context.version();
     if planned.adding.is_empty() {
         println!("# ndn-fwd readmit");

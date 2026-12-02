@@ -49,7 +49,8 @@ async fn main() -> Result<()> {
 
     info!(socket = %socket, pib = %pib_path.display(), "strict-mgmt-validation: starting");
 
-    let pib = FilePib::open(&pib_path)
+    // Anchors only: no private key is opened, so no keeper.
+    let pib = FilePib::open(&pib_path, None)
         .with_context(|| format!("opening PIB at {}", pib_path.display()))?;
     let anchors = pib
         .trust_anchors()

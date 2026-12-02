@@ -134,7 +134,9 @@ pub(crate) mod tests {
     /// ephemeral key); members enroll by invite alone ([`init_by_invite`]).
     pub(crate) async fn node(root_dev: &Path, device: &Path, tokens: &[&str]) -> Node {
         let ns: Name = "/home/bob".parse().unwrap();
-        let pib = FilePib::new(root_dev).unwrap();
+        let pib = FilePib::create(root_dev, None, ndn_security::KeyStore::File).unwrap();
+        // The device keeps its keys in files: unit tests have no keeper.
+        FilePib::create(device, None, ndn_security::KeyStore::File).unwrap();
         let persisted = init_by_invite(&pib, &ns).await;
         let cfg = CaTomlConfig {
             enabled: true,
@@ -346,7 +348,8 @@ pub(crate) mod tests {
 
     /// What the node's state is: PIB keys, default identity, signing key.
     fn state(node: &Node) -> (Vec<Name>, Option<Name>, Name) {
-        let pib = FilePib::new(&node.admin.pib_root).unwrap();
+        let pib =
+            FilePib::create(&node.admin.pib_root, None, ndn_security::KeyStore::File).unwrap();
         let (signing, _) = node.admin.signing.as_ref().unwrap().current();
         (
             pib.list_keys().unwrap(),
@@ -390,7 +393,7 @@ pub(crate) mod tests {
             "the CA's cert_validity_days decides"
         );
 
-        let pib = FilePib::open(device.path()).unwrap();
+        let pib = FilePib::open(device.path(), crate::keeper::process()).unwrap();
         assert_eq!(
             state(&node),
             (vec![key.clone()], Some(identity), key.clone())
@@ -566,12 +569,14 @@ pub(crate) mod tests {
 
         // The root device revokes the laptop's key in a new version; the
         // node has not fetched it.
-        let root = ndn_cert::RootStore::open(&FilePib::open(root_dev.path()).unwrap())
-            .unwrap()
-            .unwrap()
-            .signer(None)
-            .await
-            .unwrap();
+        let root = ndn_cert::RootStore::open(
+            &FilePib::open(root_dev.path(), crate::keeper::process()).unwrap(),
+        )
+        .unwrap()
+        .unwrap()
+        .signer(None)
+        .await
+        .unwrap();
         let bump = ndn_cert::bump_context_revoking(
             root.as_ref(),
             &node.context_data,
@@ -722,7 +727,7 @@ pub(crate) mod tests {
             panic!("approved: issued")
         };
         let key: Name = pending.key.parse().unwrap();
-        let pib = FilePib::open(device.path()).unwrap();
+        let pib = FilePib::open(device.path(), crate::keeper::process()).unwrap();
         assert!(certificate.starts_with(&pending.key));
         assert!(pib.get_issued_cert(&key).unwrap().is_some());
         assert_eq!(
@@ -796,7 +801,9 @@ pub(crate) mod tests {
     async fn two_namespaces_enroll_renew_and_approve_independently() {
         let (root_dev, device) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, c): (Name, Name) = ("/home/bob".parse().unwrap(), "/work/acme".parse().unwrap());
-        let root_pib = FilePib::new(root_dev.path()).unwrap();
+        let root_pib =
+            FilePib::create(root_dev.path(), None, ndn_security::KeyStore::File).unwrap();
+        FilePib::create(device.path(), None, ndn_security::KeyStore::File).unwrap();
         let mut fingerprints = Vec::new();
         // The keyring of the engine's key store, as the daemon wires them.
         let security = Arc::new(SecurityManager::new());
@@ -946,7 +953,7 @@ pub(crate) mod tests {
         );
 
         // An admin's approval in C lands later; A is untouched.
-        let pib = FilePib::open(device.path()).unwrap();
+        let pib = FilePib::open(device.path(), crate::keeper::process()).unwrap();
         let a_cert = pib.get_issued_cert(&a_key).unwrap();
         let EnrollOutcome::Pending(pending) = enroll(
             &admin,

@@ -154,6 +154,9 @@ fn app() -> App {
                 kind: "file".into(),
                 key: "/home/bob/KEY/root".into(),
             }],
+            unavailable_keys: Vec::new(),
+            keys: Vec::new(),
+            keys_in_files: false,
         })),
         Update::Memberships(Ok(vec![
             membership("/home/bob", MembershipRelation::Owner, "admin"),
@@ -578,6 +581,8 @@ async fn a_prefix_named_after_its_own_key_is_shared_by_its_name_alone() {
     let pib = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("ndn-tui-self-certifying-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&pib);
+    // Keys in files: the test never reaches the user's keychain.
+    ndn_security::FilePib::create(&pib, None, ndn_security::KeyStore::File).unwrap();
     // No secret is asked for a plain-file main key.
     let (asks, _) = tokio::sync::mpsc::channel(1);
     let done = ndn_tui::root::run(

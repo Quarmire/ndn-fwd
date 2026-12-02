@@ -32,10 +32,13 @@ required-features = ["websocket"]
 # opt-in (like bluetooth/webrtc): it drags ndn-acme -> instant-acme/reqwest;
 # enable with --features webtransport.
 default = ["spsc-shm", "websocket", "serial", "l2", "fec", "rate-limit", "os-keyring", "quic"]
-# The namespace root in the OS keychain (`ndn-fwd init --root-store os-keyring`,
-# the default when a keychain is reachable): Secret Service / Keychain /
-# Credential Manager. libdbus is built from source, no system headers needed.
-os-keyring  = ["ndn-cert/os-keyring"]
+# Keys and namespace roots sealed by the OS keychain (`ndn-fwd init
+# --key-store os-keyring`, `--root-store os-keyring`, `ndn-fwd key protect`;
+# the default for new keys when a keychain is reachable): Secret Service /
+# Keychain / Credential Manager. libdbus is built from source, no system
+# headers needed. Without it, keys kept in the keychain are refused
+# `key-store-not-built` and new keys need `--key-store file`.
+os-keyring  = ["dep:ndn-keychain"]
 # Per-worker partitioned forwarding data plane (selected via `[engine]
 # data_plane = "partitioned"`). Without it, that config falls back to shared.
 partitioned-fwd = ["ndn-engine/partitioned-fwd"]
@@ -150,10 +153,13 @@ async-trait      = { workspace = true }
 zeroize          = "1"
 # `ndn-fwd adopt` asks the running daemon over its management socket.
 ndn-ipc          = { workspace = true }
+ndn-keychain     = { workspace = true, optional = true }
 
 [dev-dependencies]
 ndn-strategy  = { workspace = true }
 tempfile      = "3"
+# The in-memory keeper (lockable, emptiable) the tests open kept keys with.
+ndn-security  = { workspace = true, features = ["custodian", "memory-keeper"] }
 # Capability-scoped shm:// face integration test (tests/shm_capability_face.rs).
 ndn-face-shm  = { workspace = true }
 bytes         = { workspace = true }

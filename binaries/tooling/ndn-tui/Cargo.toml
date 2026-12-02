@@ -18,7 +18,16 @@ path = "src/lib.rs"
 name = "ndn-tui"
 path = "src/main.rs"
 
+[features]
+default = ["os-keyring"]
+# Keys and namespace roots sealed by the OS keychain open in the TUI's root
+# operations (Secret Service / Keychain / Credential Manager). Without it a key
+# kept in the keychain is refused `key-store-not-built`.
+os-keyring = ["dep:ndn-keychain"]
+
 [dependencies]
+ndn-keychain       = { workspace = true, optional = true }
+ndn-security       = { workspace = true }
 ndn-cert           = { workspace = true }
 # `ca-policy`: a schema update applies the policy the `[ca]` entry states.
 ndn-config         = { workspace = true, features = ["ca-policy"] }

@@ -126,6 +126,7 @@ pub async fn maybe_run() -> Option<Result<()>> {
         "recertify" => Some(crate::recover::run_recertify(&args[2..]).await),
         "status" => Some(crate::end_keys::run_status(&args[2..])),
         "end-keys" => Some(crate::end_keys::run(&args[2..]).await),
+        "key" => Some(crate::key_cmd::run(&args[2..])),
         _ => None,
     }
 }
@@ -143,6 +144,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--ttl",
     "--ca",
     "--root-store",
+    "--key-store",
     "--passphrase-file",
     "--pin-file",
     "--yubikey-slot",
@@ -193,6 +195,7 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
                 "-c",
                 "--config",
                 "--root-store",
+                "--key-store",
                 "--passphrase-file",
                 "--pin-file",
                 "--yubikey-slot",
@@ -489,6 +492,26 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
         },
     ),
     (
+        "key",
+        Some("protect"),
+        ArgSpec {
+            values: &["--pib", "-c", "--config"],
+            repeatable: &[],
+            switches: &["--all"],
+            positionals: 2,
+        },
+    ),
+    (
+        "key",
+        Some("store"),
+        ArgSpec {
+            values: &["--pib", "-c", "--config"],
+            repeatable: &[],
+            switches: &[],
+            positionals: 2,
+        },
+    ),
+    (
         "recover",
         None,
         ArgSpec {
@@ -506,6 +529,7 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
                 "--kit-yubikey-serial",
                 "--kit-yubikey-slot",
                 "--root-store",
+                "--key-store",
                 "--passphrase-file",
                 "--pin-file",
                 "--yubikey-slot",
@@ -689,6 +713,22 @@ pub(crate) fn default_device() -> Result<String> {
     })
 }
 
+/// `--key-store os-keyring|file`: where the PIB keeps new keys, recorded in
+/// it (`<pib>/custody.toml`). Absent: what the PIB records, else the OS
+/// keychain when one is reachable, else refused `no-default-key-store`.
+pub(crate) fn key_store_arg(args: &[String]) -> Result<Option<ndn_security::KeyStore>> {
+    flag(args, &["--key-store"])
+        .map(|s| {
+            s.parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "--key-store {s:?}: give os-keyring (keys sealed by the OS keychain) or file \
+                     (keys readable by every program of this user)"
+                )
+            })
+        })
+        .transpose()
+}
+
 async fn run_init(args: &[String]) -> Result<()> {
     use ndn_namespace::root::init::InitNamespace;
     let given: Option<Name> = flag(args, &["--namespace"])
@@ -745,6 +785,8 @@ async fn run_init(args: &[String]) -> Result<()> {
             force,
             stated,
             root,
+            keeper: crate::keeper::process(),
+            key_store: key_store_arg(args)?,
         },
         &crate::root_host::Secrets { args },
     )
@@ -1581,5 +1623,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// With no `--key-store`, nothing recorded and no reachable keychain
+    /// (unit tests have no keeper), `init` refuses before anything is made
+    /// — no PIB, no root — and says how: `--key-store file`.
+    #[test]
+    fn init_without_a_keychain_and_without_key_store_refuses_and_says_how() {
+        let dir = tempfile::tempdir().unwrap();
+        let pib = dir.path().join("pib");
+        let args: Vec<String> = [
+            "--namespace",
+            "/home/bob",
+            "--device",
+            "desk",
+            "--root-store",
+            "file",
+            "--pib",
+            pib.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .to_vec();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let err = rt.block_on(run_init(&args)).expect_err("refused");
+        let text = format!("{err:#}");
+        assert!(text.contains("records no store for new keys"), "{text}");
+        assert!(text.contains("--key-store file"), "{text}");
+        assert!(!pib.exists(), "nothing is made before the refusal");
     }
 }

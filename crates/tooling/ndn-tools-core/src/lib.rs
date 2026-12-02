@@ -6,6 +6,8 @@
 pub mod common;
 pub use common::{ConnectConfig, EventLevel, ToolData, ToolEvent};
 
+pub mod keeper;
+
 #[cfg(feature = "ping")]
 pub mod ping;
 

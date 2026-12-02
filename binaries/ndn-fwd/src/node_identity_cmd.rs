@@ -23,8 +23,8 @@ use crate::onboard::{flag, pib_dir, positionals};
 pub(crate) async fn run(args: &[String]) -> Result<()> {
     let pib_path = pib_dir(args)?;
     let configured = configured_identity(args)?;
-    let pib =
-        FilePib::open(&pib_path).with_context(|| format!("open PIB at {}", pib_path.display()))?;
+    let pib = FilePib::open(&pib_path, crate::keeper::process())
+        .with_context(|| format!("open PIB at {}", pib_path.display()))?;
     match positionals(args).first() {
         None => show(&pib, configured.as_ref()),
         Some(identity) => {

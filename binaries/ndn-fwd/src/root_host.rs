@@ -161,7 +161,11 @@ pub(crate) fn now_ms() -> u64 {
 /// its own outcome, and `ndn-fwd status`. Nothing when there are none; a
 /// PIB that cannot be read for it is said in one line.
 pub(crate) fn print_keys_to_end(pib_dir: &Path) {
-    let pending = match ndn_namespace::root::end_keys::pending_all(pib_dir, now_ms()) {
+    let pending = match ndn_namespace::root::end_keys::pending_all(
+        pib_dir,
+        crate::keeper::process(),
+        now_ms(),
+    ) {
         Ok(pending) => pending,
         Err(e) => {
             println!("# keys to end: not known ({})", render(e));

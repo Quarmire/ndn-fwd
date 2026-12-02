@@ -104,6 +104,8 @@ ndn-invite    = { path = "../ndn-rs/crates/app/ndn-invite" }
 ndn-cert     = { path = "../ndn-rs/crates/security/ndn-cert" }
 ndn-identity = { path = "../ndn-rs/crates/security/ndn-identity" }
 ndn-namespace = { path = "../ndn-rs/crates/security/ndn-namespace" }
+# The OS keychain as a SecretKeeper (Secret Service / Keychain / Credential Manager).
+ndn-keychain = { path = "../ndn-ext/crates/security/ndn-keychain" }
 ndn-mgmt     = { path = "../ndn-rs/crates/forwarding/ndn-mgmt" }
 ndn-observability = { path = "../ndn-rs/crates/platform/ndn-observability" }
 ndn-coding    = { path = "../ndn-radio/crates/coding/ndn-coding", features = ["endpoint", "mgmt"] }

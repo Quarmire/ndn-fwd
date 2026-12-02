@@ -160,7 +160,7 @@ fn main() -> Result<()> {
             };
             let envelope = match (pib, sign_key) {
                 (Some(pib), Some(key)) => {
-                    let pib = FilePib::open(&pib)
+                    let pib = FilePib::open(&pib, keeper())
                         .with_context(|| format!("open PIB {}", pib.display()))?;
                     let key = parse_name(&key)?;
                     // A namespace root signs from its root store (the PIB may
@@ -334,4 +334,18 @@ fn render_qr(payload: &str, format: &QrFormat, label: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The OS keychain when this build has it (feature `os-keyring`): a root or
+/// key it seals opens through it; without it such a key is refused
+/// `key-store-not-built`.
+fn keeper() -> Option<std::sync::Arc<dyn ndn_security::SecretKeeper>> {
+    #[cfg(feature = "os-keyring")]
+    {
+        Some(std::sync::Arc::new(ndn_keychain::OsKeychain::new()))
+    }
+    #[cfg(not(feature = "os-keyring"))]
+    {
+        None
+    }
 }

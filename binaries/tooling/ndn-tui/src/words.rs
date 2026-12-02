@@ -1196,9 +1196,53 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
             "the system keychain is not reachable{}: choose where to keep the main-device key",
             w.paren("reason")
         ),
-        "keychain-entry-missing" => format!(
+        "root-keychain-entry-missing" => format!(
             "the system keychain lost the entry that protects the main-device key{}",
             w.paren("path")
+        ),
+        "keychain-entry-missing" => format!(
+            "the system keychain holds no entry for {}: it was reset, or the key storage was \
+             copied from another user or machine; enroll this device again",
+            w.named("key", "the key")
+        ),
+        "keychain-locked" => format!(
+            "the system keychain is locked{}: unlock it, then try again",
+            w.paren("reason")
+        ),
+        "keychain-unreachable" => format!(
+            "the system keychain is not reachable{} to open {}",
+            w.paren("reason"),
+            w.named("key", "the key")
+        ),
+        "keychain-denied" => format!(
+            "the system keychain refused this program access to {}{}: allow it in the \
+             keychain's access list",
+            w.named("key", "the key"),
+            w.paren("reason")
+        ),
+        "key-store-inconsistent" => format!(
+            "moving {} into the system keychain did not finish: protect it again to finish",
+            w.named("key", "the key")
+        ),
+        "key-store-not-built" => format!(
+            "{} is kept in the system keychain, which this build cannot reach",
+            w.named("key", "the key")
+        ),
+        "key-store-unknown" => format!(
+            "{} is kept by a key store{} this build does not know: use the build that made it",
+            w.named("key", "the key"),
+            w.paren("kind")
+        ),
+        "key-store-wrong-key" => format!(
+            "{} opened through the system keychain is not the key its record names: enroll this \
+             device again",
+            w.named("key", "the key")
+        ),
+        "no-default-key-store" => format!(
+            "the key storage{} records no place for new keys and the system keychain is not \
+             reachable{}: choose where to keep new keys",
+            w.wrap("pib", " at ", ""),
+            w.paren("reason")
         ),
         "token-in-use" => format!(
             "{} holds a key the new one must not share it with: use another security key",

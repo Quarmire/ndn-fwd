@@ -118,6 +118,7 @@ async fn create(args: &[String]) -> Result<()> {
         KitRequest {
             pib_dir: pib_dir.clone(),
             namespace: namespace_arg(args)?,
+            keeper: crate::keeper::process(),
             format,
             out: out.clone(),
             yubikey,
@@ -341,6 +342,7 @@ async fn revoke(args: &[String]) -> Result<()> {
     let daemon = daemon(args)?;
     let revoked = kit::revoke(
         &pib_dir,
+        crate::keeper::process(),
         &key,
         namespace.as_ref(),
         &daemon,

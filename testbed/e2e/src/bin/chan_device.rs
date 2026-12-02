@@ -654,7 +654,9 @@ async fn run(d: &Arc<Device>, line: &str) -> Result<Value, Value> {
 }
 
 async fn start(a: &Args) -> Result<Arc<Device>, Fail> {
-    let pib = FilePib::open(&a.pib).map_err(|e| format!("open PIB {}: {e}", a.pib.display()))?;
+    // The testbed's PIBs keep their keys in files: no keeper.
+    let pib =
+        FilePib::open(&a.pib, None).map_err(|e| format!("open PIB {}: {e}", a.pib.display()))?;
     let keys = SecurityManager::from_pib(&pib, &a.device)
         .map_err(|e| format!("PIB {}: {e}", a.pib.display()))?;
     ndn_cert::load_persisted_contexts(pib.root(), keys.keyring())

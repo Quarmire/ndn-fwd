@@ -171,7 +171,7 @@ fn print_status(status: &RootKeyStatus, pib_dir: &Path, several: bool) {
 pub(crate) async fn run(args: &[String]) -> Result<()> {
     let positional = positionals(args);
     let pib_dir = pib_dir(args)?;
-    let roots = key::open(&pib_dir).map_err(refused)?;
+    let roots = key::open(&pib_dir, crate::keeper::process()).map_err(refused)?;
     match positional.first().copied() {
         Some("status") => {
             // Every root, or the one `--namespace` names.
@@ -227,7 +227,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
 
 /// This PIB's root stores, by namespace, for `security/identity-status`.
 pub(crate) fn status_info(pib_root: &Path) -> Vec<ndn_mgmt::RootStoreInfo> {
-    let Ok(pib) = FilePib::open(pib_root) else {
+    let Ok(pib) = FilePib::open(pib_root, crate::keeper::process()) else {
         return Vec::new();
     };
     RootStore::open_all(&pib)
@@ -244,7 +244,7 @@ pub(crate) fn status_info(pib_root: &Path) -> Vec<ndn_mgmt::RootStoreInfo> {
 /// At startup on a root device: warn about each root key that is
 /// plaintext.
 pub(crate) fn warn_if_unprotected(pib_root: &Path) {
-    let Ok(pib) = FilePib::open(pib_root) else {
+    let Ok(pib) = FilePib::open(pib_root, crate::keeper::process()) else {
         return;
     };
     let stores = match RootStore::open_all(&pib) {

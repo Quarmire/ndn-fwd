@@ -220,10 +220,10 @@ fn cmd_keygen(
     use ndn_security::Signer as _;
 
     let identity = parse_name(name_str)?;
-    let pib = FilePib::new(pib_path)?;
+    let pib = FilePib::new(pib_path, ndn_tools_core::keeper::process())?;
 
     if skip_if_exists
-        && let Ok(existing_pib) = FilePib::open(pib_path)
+        && let Ok(existing_pib) = FilePib::open(pib_path, ndn_tools_core::keeper::process())
         && find_key_name(&existing_pib, &identity).is_some()
     {
         return Ok(());
@@ -362,7 +362,7 @@ fn cmd_import(
 
     let password = resolve_password(password, "Passphrase that decrypts the SafeBag: ", false)?;
 
-    let pib = FilePib::new(pib_path)?;
+    let pib = FilePib::new(pib_path, ndn_tools_core::keeper::process())?;
     let stored = pib
         .store_safebag(&key_name, &wire, password.as_bytes())
         .map_err(|e| {
@@ -586,7 +586,7 @@ fn dirs_next() -> PathBuf {
 }
 
 fn open_pib(path: &PathBuf) -> anyhow::Result<FilePib> {
-    FilePib::open(path).map_err(|e| {
+    FilePib::open(path, ndn_tools_core::keeper::process()).map_err(|e| {
         anyhow::anyhow!(
             "{e}\nRun `ndn-sec keygen <name>` to create a PIB at {}.",
             path.display()

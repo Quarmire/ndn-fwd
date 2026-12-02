@@ -38,7 +38,7 @@ fn load_anchor_only_validator(
     key: &str,
     scope: &str,
 ) -> Result<ndn_security::Validator> {
-    let pib = ndn_security::FilePib::open(pib_path).map_err(|e| {
+    let pib = ndn_security::FilePib::open(pib_path, crate::keeper::process()).map_err(|e| {
         anyhow::anyhow!(
             "[{section}] cannot open {key} '{pib_path}': {e}. \
              Run `ndn-sec --pib {pib_path} keygen --anchor /your/identity` to create one."

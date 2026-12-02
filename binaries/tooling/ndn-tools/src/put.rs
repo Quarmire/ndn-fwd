@@ -104,6 +104,7 @@ async fn main() -> Result<()> {
             sign_with: cli.pib.map(|pib| ndn_tools_core::put::PibKey {
                 pib: pib.into(),
                 identity: cli.identity,
+                keeper: ndn_tools_core::keeper::process(),
             }),
             freshness_ms: cli.freshness,
             timeout_secs: cli.timeout,
