@@ -103,6 +103,19 @@ pub fn load_security(cfg: &ForwarderConfig) -> anyhow::Result<SecurityInit> {
             Ok(loaded_init(mgr, &identity, Some(pib_path), source))
         }
         Ok(None) => Ok(make_ephemeral(cfg, None)),
+        // The key store refused the node key (SHAPES-R8 §3.3/§3.6): the start
+        // stops with the refusal's code and what to do. No ephemeral identity
+        // and no new key: the record says where the key is, and replacing it
+        // would lose it.
+        Err(ndn_security::TrustError::KeyStoreRefused(r)) => {
+            let refusal = ndn_cert::report::key_store_refusal(&r);
+            Err(anyhow::anyhow!(
+                "the node identity {identity_uri} (PIB {}) cannot start ({}): {}",
+                pib_path.display(),
+                refusal.code,
+                crate::context_adopt::render_refusal(&refusal)
+            ))
+        }
         Err(e) => Ok(recover_from_pib_error(
             &identity,
             &identity_uri,
@@ -324,5 +337,50 @@ mod tests {
             init.node.unwrap().key_name(),
             &root_mgr.identity_key_name(&ident).unwrap()
         );
+    }
+
+    /// A node key whose key store refuses it stops the start with the
+    /// refusal's code and words: no ephemeral identity, no offer of a new
+    /// key (the record says where the key is; minting another would replace
+    /// it). Here the key is kept in a keychain this process has none of.
+    #[test]
+    fn a_refused_node_key_stops_the_start_with_its_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let pib_path = dir.path().join("pib");
+        let node: Name = "/home/bob/node".parse().unwrap();
+        let kept: Arc<dyn ndn_security::SecretKeeper> =
+            Arc::new(ndn_security::keeper::MemoryKeeper::new());
+        FilePib::create(
+            &pib_path,
+            Some(kept.clone()),
+            ndn_security::KeyStore::OsKeyring,
+        )
+        .unwrap();
+        SecurityManager::auto_init(&node, &pib_path, Some(kept.clone())).unwrap();
+        FilePib::open(&pib_path, Some(kept))
+            .unwrap()
+            .set_default_identity(&node)
+            .unwrap();
+
+        for configured in [false, true] {
+            let mut cfg = ForwarderConfig::default();
+            cfg.security.pib_path = Some(pib_path.display().to_string());
+            if configured {
+                cfg.security.identity = Some(node.to_string());
+                cfg.security.auto_init = true;
+            }
+            let err = match load_security(&cfg) {
+                Ok(init) => panic!(
+                    "a refused node key must stop the start (configured: {configured}), got \
+                     ephemeral = {}",
+                    init.is_ephemeral
+                ),
+                Err(e) => format!("{e:#}"),
+            };
+            assert!(
+                err.contains("key-store-not-built"),
+                "the refusal keeps its code: {err}"
+            );
+        }
     }
 }
