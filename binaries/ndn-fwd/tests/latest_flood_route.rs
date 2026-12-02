@@ -1,7 +1,9 @@
 //! An unpaced `Latest` flood through one real `ndn-fwd` keeps the route to the receiver and the
 //! receiver keeps receiving, over the unix socket (the shared-memory plane's twin is in
 //! `shm_channels.rs`).
-use std::process::{Child, Command};
+mod common;
+
+use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -54,9 +56,7 @@ async fn daemon() -> Daemon {
         ),
     )
     .expect("write config");
-    let child = Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(&conf)
+    let child = common::isolated_fwd(dir.path(), &conf)
         .spawn()
         .expect("spawn ndn-fwd");
     let mut daemon = Daemon {

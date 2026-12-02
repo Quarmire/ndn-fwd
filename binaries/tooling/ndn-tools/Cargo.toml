@@ -63,9 +63,10 @@ path = "src/safebag_witness.rs"
 [features]
 default = ["os-keyring"]
 # Keys sealed by the OS keychain open in the tools (Secret Service / Keychain /
-# Credential Manager). Without it a key kept in the keychain is refused
+# Credential Manager): each tool's `main` builds the keychain and installs it
+# (`src/os_keeper.rs`). Without it a key kept in the keychain is refused
 # `key-store-not-built`.
-os-keyring = ["ndn-tools-core/os-keyring"]
+os-keyring = ["dep:ndn-keychain"]
 
 [dependencies]
 ndn-tools-core = { workspace = true, features = ["ping", "traceroute", "iperf", "peek", "put"] }
@@ -77,6 +78,7 @@ ndn-cert       = { workspace = true }
 ndn-mgmt-wire  = { workspace = true }
 ndn-packet     = { workspace = true, features = ["std"] }
 ndn-security   = { workspace = true }
+ndn-keychain   = { workspace = true, optional = true }
 ndn-sync       = { workspace = true }
 ndn-heap       = { workspace = true }
 ndn-invite     = { workspace = true }

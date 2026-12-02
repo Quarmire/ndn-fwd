@@ -8,7 +8,8 @@
 //! handoff (the unguessable-path capability property).
 #![cfg(feature = "spsc-shm")]
 
-use std::process::Command;
+mod common;
+
 use std::time::Duration;
 
 use ndn_ipc::MgmtClient;
@@ -43,9 +44,7 @@ async fn shm_capability_face_handshake_end_to_end() {
     )
     .expect("write config");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(&conf)
+    let mut child = common::isolated_fwd(dir.path(), &conf)
         .spawn()
         .expect("spawn ndn-fwd");
     if !wait_for_socket(&sock).await {

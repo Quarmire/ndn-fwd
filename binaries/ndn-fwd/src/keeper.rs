@@ -2,24 +2,30 @@
 //! OS keychain, and an `os-keyring` namespace root. Every PIB this process
 //! opens is opened with it.
 //!
-//! Built with `os-keyring`, it is the OS keychain ([`ndn_keychain::OsKeychain`]:
-//! Secret Service, Keychain, Credential Manager); without it there is none, and
-//! a key kept in the keychain is refused `key-store-not-built`. The crate's own
-//! unit tests never reach the user's keychain: there it is always `None`, and a
-//! test that needs one passes a `MemoryKeeper` where the PIB is opened.
+//! Only `main` builds it ([`install_os`], first thing): built with
+//! `os-keyring`, the OS keychain ([`ndn_keychain::OsKeychain`]: Secret
+//! Service, Keychain, Credential Manager); without it there is none, and a
+//! key kept in the keychain is refused `key-store-not-built`. Nothing else
+//! builds one, so the unit tests never reach the user's keychain: a test
+//! that needs a keeper passes a `MemoryKeeper` where the PIB is opened.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ndn_security::SecretKeeper;
 
-/// The keeper every PIB of this process is opened with.
+static PROCESS: OnceLock<Arc<dyn SecretKeeper>> = OnceLock::new();
+
+/// Install this build's OS keeper (if any). `main` calls it once, before
+/// anything opens a PIB.
+pub(crate) fn install_os() {
+    #[cfg(feature = "os-keyring")]
+    {
+        let _ = PROCESS.set(Arc::new(ndn_keychain::OsKeychain::new()));
+    }
+}
+
+/// The keeper every PIB of this process is opened with: the one `main`
+/// installed, or none.
 pub(crate) fn process() -> Option<Arc<dyn SecretKeeper>> {
-    #[cfg(all(feature = "os-keyring", not(test)))]
-    {
-        Some(Arc::new(ndn_keychain::OsKeychain::new()))
-    }
-    #[cfg(any(not(feature = "os-keyring"), test))]
-    {
-        None
-    }
+    PROCESS.get().cloned()
 }

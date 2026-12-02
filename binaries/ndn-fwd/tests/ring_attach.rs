@@ -16,7 +16,9 @@
 //! stream socket carrying records, with a bounded queue as a link has.
 #![cfg(all(target_os = "linux", feature = "spsc-shm"))]
 
-use std::process::{Child, Command};
+mod common;
+
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -70,11 +72,14 @@ async fn daemon() -> Daemon {
         ),
     )
     .expect("write config");
-    let child = Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(&conf)
-        .spawn()
-        .expect("spawn ndn-fwd");
+    // The ring's control socket is under this process's `$XDG_RUNTIME_DIR`,
+    // so the daemon shares it; its PIB stays the isolated one (`file`
+    // recorded, no kept key: no keeper is ever asked).
+    let mut fwd = common::isolated_fwd(dir.path(), &conf);
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        fwd.env("XDG_RUNTIME_DIR", runtime);
+    }
+    let child = fwd.spawn().expect("spawn ndn-fwd");
     let mut daemon = Daemon {
         child,
         socket: sock.to_str().expect("utf-8 path").to_owned(),

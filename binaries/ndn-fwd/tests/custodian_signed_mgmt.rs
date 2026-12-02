@@ -10,7 +10,8 @@
 //! ndn-fwd's mgmt trust anchor); the *same* key is loaded into the in-page
 //! custodian via `insert_signer`, so the custodian and the anchor agree.
 
-use std::process::Command;
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -70,9 +71,7 @@ async fn custodian_signed_command_authorized_by_strict_ndn_fwd() {
     )
     .expect("write config");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(&conf)
+    let mut child = common::isolated_fwd(dir.path(), &conf)
         .spawn()
         .expect("spawn ndn-fwd");
 
@@ -186,9 +185,7 @@ async fn custodian_command_keylocator_names_the_key_or_its_cert() {
     )
     .expect("write config");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(&conf)
+    let mut child = common::isolated_fwd(dir.path(), &conf)
         .spawn()
         .expect("spawn ndn-fwd");
     if !wait_for_socket(&sock).await {

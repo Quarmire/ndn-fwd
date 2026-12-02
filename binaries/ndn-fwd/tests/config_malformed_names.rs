@@ -4,7 +4,8 @@
 //! route for `/` — every Interest with no better match went out that face — and
 //! a typo'd `[[strategy]]` prefix replaced the forwarder-wide default strategy.
 
-use std::process::Command;
+mod common;
+
 use std::time::Duration;
 
 use ndn_ipc::MgmtClient;
@@ -44,9 +45,7 @@ async fn malformed_config_prefix_is_refused_not_rooted() {
     )
     .expect("write config");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(&conf)
+    let mut child = common::isolated_fwd(dir.path(), &conf)
         .spawn()
         .expect("spawn ndn-fwd");
 

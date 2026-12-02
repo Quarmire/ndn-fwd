@@ -1,6 +1,8 @@
 //! `ndn-put` — publish a file as named Data segments under
 //! `/<prefix>/v=<ts>/<seg>` (ndnputchunks-compatible).
 
+mod os_keeper;
+
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use clap::Parser;
@@ -69,6 +71,7 @@ struct Cli {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    os_keeper::install();
 
     let payload = tokio::fs::read(&cli.file)
         .await

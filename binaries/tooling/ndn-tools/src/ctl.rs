@@ -2,6 +2,8 @@
 //! NFD's `nfdc` `<noun> <verb>` pattern (`route add`, `face list`,
 //! `strategy set`, …).
 
+mod os_keeper;
+
 use clap::{Parser, Subcommand};
 
 use ndn_config::ControlResponse;
@@ -298,6 +300,7 @@ enum SecurityAction {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    os_keeper::install();
 
     // Security commands operate on the local PIB — no router connection needed.
     if let Command::Security { ref action } = cli.command {

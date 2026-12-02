@@ -318,6 +318,7 @@
 //! exactly one of the first four counts, and the line ends a `query`). Logs go to stderr.
 
 mod host;
+mod os_keeper;
 mod shapes;
 mod store;
 
@@ -449,6 +450,7 @@ fn host_cert_cache(keys: &SecurityManager) -> Arc<CertCache> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    os_keeper::install();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())

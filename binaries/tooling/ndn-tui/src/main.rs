@@ -58,6 +58,9 @@ fn key_of(e: event::KeyEvent) -> Option<Key> {
 
 fn main() -> std::process::ExitCode {
     let args = Args::parse();
+    // The one place the TUI builds the OS keeper; the library never does.
+    #[cfg(feature = "os-keyring")]
+    let _ = ndn_tui::keeper::install(std::sync::Arc::new(ndn_keychain::OsKeychain::new()));
     let config = match config_of(&args) {
         Ok(c) => c,
         Err(e) => {

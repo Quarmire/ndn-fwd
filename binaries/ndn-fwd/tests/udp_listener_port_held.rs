@@ -5,8 +5,10 @@
 //! two. The second forwarder must refuse to start and name the port; the
 //! first, whose own peer face shares its listener's port, keeps working.
 
+mod common;
+
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use ndn_ipc::MgmtClient;
@@ -23,10 +25,8 @@ async fn wait_for_socket(path: &std::path::Path) -> bool {
     false
 }
 
-fn spawn_fwd(conf: &std::path::Path, stderr: Stdio) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_ndn-fwd"))
-        .arg("-c")
-        .arg(conf)
+fn spawn_fwd(dir: &std::path::Path, conf: &std::path::Path, stderr: Stdio) -> Child {
+    common::isolated_fwd(dir, conf)
         .stdout(Stdio::null())
         .stderr(stderr)
         .spawn()
@@ -75,7 +75,7 @@ async fn a_second_forwarder_refuses_a_held_udp_listener_port() {
         ),
     )
     .unwrap();
-    let mut a = Reap(spawn_fwd(&conf_a, Stdio::null()));
+    let mut a = Reap(spawn_fwd(dir.path(), &conf_a, Stdio::null()));
     assert!(
         wait_for_socket(&sock_a).await,
         "first ndn-fwd never bound its mgmt socket"
@@ -108,7 +108,7 @@ async fn a_second_forwarder_refuses_a_held_udp_listener_port() {
         ),
     )
     .unwrap();
-    let mut b = Reap(spawn_fwd(&conf_b, Stdio::piped()));
+    let mut b = Reap(spawn_fwd(dir.path(), &conf_b, Stdio::piped()));
     let mut pipe = b.0.stderr.take().unwrap();
     let stderr = std::thread::spawn(move || {
         let mut s = String::new();

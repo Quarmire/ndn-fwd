@@ -688,6 +688,7 @@ fn log_data_validation(sec: &ndn_config::SecurityConfig, ephemeral: bool) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    keeper::install_os();
     // Onboarding subcommands (`init` / `adopt`) run and exit before the daemon
     // starts; everything else falls through to the forwarder.
     if let Some(result) = onboard::maybe_run().await {

@@ -6,6 +6,8 @@
 //! the ndn-cxx-compatible SafeBag wire (`ndnsec export`/`import` interop)
 //! for both supported signature types.
 
+mod os_keeper;
+
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -163,6 +165,7 @@ enum AnchorCmd {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    os_keeper::install();
     let pib_path = resolve_pib_path(cli.pib.as_deref());
 
     match cli.command {
