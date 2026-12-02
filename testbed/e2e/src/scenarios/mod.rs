@@ -345,17 +345,26 @@ pub fn mint_as(
             "expected {count} invites, got ids {ids:?}, tokens {tokens:?}, links {links:?}"
         ));
     }
+    // The link is read as an envelope: `InviteLink` also refuses an expired
+    // token by the wall clock, and an invite made to expire in a second may
+    // be expired by the time it is read here. Expiry is a step's own check.
     for (link, token) in links.iter().zip(&tokens) {
-        let read = ndn_cert::InviteLink::from_uri(link)
-            .map_err(|e| format!("unreadable invite link {link}: {e}"))?;
-        if &read.token != token {
+        let ndn_trust_envelope::TrustEnvelope::Invite {
+            token: carried_token,
+            anchor_fingerprint,
+            ..
+        } = ndn_trust_envelope::TrustEnvelope::from_uri(link)
+            .map_err(|e| format!("unreadable invite link {link}: {e}"))?
+        else {
+            return Err(format!("{link} is not an invite link"));
+        };
+        if &carried_token != token {
             return Err(format!(
                 "the link {link} carries another token than {token}"
             ));
         }
-        let carried = read
-            .expected_fingerprint
-            .map(|f| f.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let carried =
+            anchor_fingerprint.map(|f| f.iter().map(|b| format!("{b:02x}")).collect::<String>());
         if carried.as_deref() != Some(fp) {
             return Err(format!(
                 "the invite carries the fingerprint {carried:?}, not the root's {fp}"
