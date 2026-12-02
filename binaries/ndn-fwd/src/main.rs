@@ -1416,7 +1416,7 @@ async fn main() -> Result<()> {
     // Finish this node's requests for an admin's approval (`ndn-fwd enroll
     // --role admin|node`) the moment an admin decides (a held status
     // Interest at the CA per request), across restarts.
-    enroll::spawn_status_watch(Arc::clone(&trust_admin), cancel.clone());
+    enroll::spawn_status_watch(Arc::clone(&trust_admin), cancel.clone(), &tasks);
     // `ca list-approvals / approve / deny`: this node's CA's requests (its
     // local operator decides), and as an admin device those of the
     // namespaces it administers (decided with its admin key).

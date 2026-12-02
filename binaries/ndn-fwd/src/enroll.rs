@@ -25,6 +25,7 @@ use ndn_cert::OutgoingRequest;
 use ndn_mgmt::{EnrollOutcome, EnrollRequest, TrustRefusal};
 use ndn_namespace::KeyVault;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::context_adopt::TrustAdmin;
 
@@ -41,11 +42,15 @@ pub(crate) fn enroll_status(admin: &TrustAdmin) -> Result<Vec<OutgoingRequest>, 
     ndn_namespace::enroll::enroll_status(&admin.ns, admin.vault.as_ref())
 }
 
-/// Finish this node's requests for an admin's approval, until `cancel`
-/// ([`ndn_namespace::approval_wait::spawn_status_watch`]).
-pub(crate) fn spawn_status_watch(admin: Arc<TrustAdmin>, cancel: CancellationToken) {
+/// Finish this node's requests for an admin's approval, until `cancel`, on
+/// `tasks` ([`ndn_namespace::approval_wait::spawn_status_watch`]).
+pub(crate) fn spawn_status_watch(
+    admin: Arc<TrustAdmin>,
+    cancel: CancellationToken,
+    tasks: &TaskTracker,
+) {
     let vault: Arc<dyn KeyVault> = admin.vault.clone();
-    ndn_namespace::approval_wait::spawn_status_watch(Arc::clone(&admin.ns), vault, cancel);
+    ndn_namespace::approval_wait::spawn_status_watch(Arc::clone(&admin.ns), vault, cancel, tasks);
 }
 
 #[cfg(test)]
@@ -712,11 +717,15 @@ pub(crate) mod tests {
         // The daemon that made the request stops while its status Interest
         // is held; the next start resumes from `<pib>/requests/`.
         let before_restart = CancellationToken::new();
-        spawn_status_watch(Arc::clone(&admin), before_restart.clone());
+        spawn_status_watch(
+            Arc::clone(&admin),
+            before_restart.clone(),
+            &TaskTracker::new(),
+        );
         tokio::time::sleep(settle).await;
         before_restart.cancel();
         let cancel = CancellationToken::new();
-        spawn_status_watch(Arc::clone(&admin), cancel.clone());
+        spawn_status_watch(Arc::clone(&admin), cancel.clone(), &TaskTracker::new());
         tokio::time::sleep(settle).await;
         approvals
             .decide_locally(
@@ -775,6 +784,87 @@ pub(crate) mod tests {
             "the denied key is deleted"
         );
         cancel.cancel();
+        shutdown.shutdown().await;
+    }
+
+    /// The status watch runs on the host's tracker, and a cancel finishes
+    /// or abandons an approved request's issuance as a whole: once the
+    /// tracker is drained, each record is either still pending with no
+    /// certificate kept, or issued with its certificate kept. A watch
+    /// started again finishes every one that is still pending.
+    #[tokio::test]
+    async fn a_cancelled_status_watch_drains_on_the_tracker_and_leaves_no_half_issued_request() {
+        let (root_dev, device) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let node = node(root_dev.path(), device.path(), &[]).await;
+        let crate::enroll::tests::Node {
+            admin,
+            approvals,
+            fingerprint,
+            shutdown,
+            ..
+        } = node;
+        let admin = Arc::new(admin);
+        let mut requests = Vec::new();
+        for (i, after) in [0u64, 5, 20, 50, 100, 200].into_iter().enumerate() {
+            let EnrollOutcome::Pending(pending) = enroll(
+                &admin,
+                approval_request(fingerprint, "node", &format!("relay{i}"), true),
+            )
+            .await
+            .expect("the request is made") else {
+                panic!("a node certificate waits for an admin's approval")
+            };
+            approvals
+                .decide_locally(
+                    &pending.code,
+                    ndn_cert::Decision::Approve,
+                    "uid 1000 (alice)",
+                )
+                .unwrap();
+            let (cancel, tasks) = (CancellationToken::new(), TaskTracker::new());
+            spawn_status_watch(Arc::clone(&admin), cancel.clone(), &tasks);
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            cancel.cancel();
+            tasks.close();
+            tokio::time::timeout(Duration::from_secs(20), tasks.wait())
+                .await
+                .expect("every task of the status watch ends on the tracker after the cancel");
+            requests.push(pending);
+            let pib = FilePib::open(device.path(), crate::keeper::process()).unwrap();
+            for r in &requests {
+                let record = enroll_status(&admin)
+                    .unwrap()
+                    .into_iter()
+                    .find(|kept| kept.request_id == r.request)
+                    .unwrap();
+                let kept = pib
+                    .get_issued_cert(&r.key.parse::<Name>().unwrap())
+                    .unwrap()
+                    .is_some();
+                match record.state {
+                    OutgoingState::Pending => assert!(
+                        !kept,
+                        "{}: a certificate is kept for a request still pending",
+                        r.request
+                    ),
+                    OutgoingState::Issued { .. } => assert!(kept, "{}", r.request),
+                    other => panic!("{}: approved, yet {other:?}", r.request),
+                }
+            }
+        }
+        let (cancel, tasks) = (CancellationToken::new(), TaskTracker::new());
+        spawn_status_watch(Arc::clone(&admin), cancel.clone(), &tasks);
+        for r in &requests {
+            let OutgoingState::Issued { .. } = resolved(&admin, &r.request, Duration::from_secs(3))
+                .await
+                .state
+            else {
+                panic!("{}: approved: issued", r.request)
+            };
+        }
+        cancel.cancel();
+        tasks.close();
+        tasks.wait().await;
         shutdown.shutdown().await;
     }
 
@@ -979,7 +1069,7 @@ pub(crate) mod tests {
             panic!("an admin certificate waits for an admin's approval")
         };
         let cancel = CancellationToken::new();
-        spawn_status_watch(Arc::clone(&admin), cancel.clone());
+        spawn_status_watch(Arc::clone(&admin), cancel.clone(), &TaskTracker::new());
         tokio::time::sleep(Duration::from_millis(500)).await;
         approvals[1]
             .decide_locally(
@@ -1078,7 +1168,7 @@ pub(crate) mod tests {
 
         let admin = Arc::new(node.admin);
         let cancel = CancellationToken::new();
-        spawn_status_watch(Arc::clone(&admin), cancel.clone());
+        spawn_status_watch(Arc::clone(&admin), cancel.clone(), &TaskTracker::new());
         let mut codes = Vec::new();
         for (role, name, decision) in [
             ("admin", "tablet", ndn_cert::Decision::Approve),
