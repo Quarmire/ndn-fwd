@@ -513,6 +513,7 @@ fn intro_refusal(why: &IntroRefusal) -> &'static str {
         IntroRefusal::WrongProof { .. } => "wrong-proof",
         IntroRefusal::Forged => "forged",
         IntroRefusal::Conflict => "conflict",
+        IntroRefusal::TooLarge => "too-large",
         IntroRefusal::InviterConflict { .. } => "inviter-conflict",
         IntroRefusal::Hint { .. } => "hint",
         IntroRefusal::HintMismatch { .. } => "hint-mismatch",
