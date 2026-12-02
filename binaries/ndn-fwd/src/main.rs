@@ -1701,8 +1701,11 @@ async fn main() -> Result<()> {
     // Tell linked devices this one is going (they dial again when it is
     // back) while the endpoints still run.
     #[cfg(feature = "quic")]
-    if let Some(links) = &links {
-        links.shutdown().await;
+    if let Some(links) = &links
+        && let Err(refused) = links.shutdown().await
+    {
+        // The token below stops them all the same.
+        tracing::error!(target: "engine", "{refused}");
     }
     cancel.cancel();
     tasks.close();
