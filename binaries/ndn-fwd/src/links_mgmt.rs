@@ -381,6 +381,7 @@ pub(crate) mod tests {
                 reliability: Default::default(),
             },
             cancel.child_token(),
+            &tokio_util::task::TaskTracker::new(),
         )
     }
 

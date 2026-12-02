@@ -672,6 +672,7 @@ async fn start(a: &Args) -> Result<Arc<Device>, Fail> {
         .await?;
     shutdown.detach();
     let cancel = CancellationToken::new();
+    let tasks = tokio_util::task::TaskTracker::new();
     // Each namespace this device holds runs its sync group with the multicast strategy, as the
     // trust-context library does in a daemon.
     for context in keyring.contexts() {
@@ -685,6 +686,7 @@ async fn start(a: &Args) -> Result<Arc<Device>, Fail> {
         std::slice::from_ref(&signing_key),
         &keyring,
         cancel.child_token(),
+        &tasks,
     );
 
     // The links.
@@ -748,6 +750,7 @@ async fn start(a: &Args) -> Result<Arc<Device>, Fail> {
             reliability: Default::default(),
         },
         cancel.child_token(),
+        &tasks,
     );
 
     // The data layer, over an app face of the embedded engine.
@@ -765,7 +768,7 @@ async fn start(a: &Args) -> Result<Arc<Device>, Fail> {
     let store: Arc<dyn DataStore> = Arc::new(MemoryStore::new());
     let node = Node::start(
         Transport {
-            sync: engine.app_face(cancel.child_token()),
+            sync: engine.app_face(cancel.child_token()).connection,
             node: engine.app_node(cancel.child_token()),
         },
         a.device.clone(),

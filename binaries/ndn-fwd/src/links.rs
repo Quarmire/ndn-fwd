@@ -31,6 +31,7 @@ use ndn_namespace::ca_host::CaHost;
 use ndn_packet::Name;
 use ndn_security::{Certificate, Keyring};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::active_identity::ActiveIdentity;
 use crate::own_certs::OwnCertificates;
@@ -409,6 +410,7 @@ pub(crate) fn spawn(
     ca_keys: Vec<OwnMembership>,
     config: &ForwarderConfig,
     cancel: CancellationToken,
+    tasks: &TaskTracker,
 ) -> anyhow::Result<Option<Arc<Links>>> {
     let socket = config.faces.iter().find_map(|f| match f {
         FaceConfig::Quic {
@@ -519,6 +521,7 @@ pub(crate) fn spawn(
             reliability: Default::default(),
         },
         cancel.clone(),
+        tasks,
     );
     let tokens = config
         .peers
@@ -530,11 +533,11 @@ pub(crate) fn spawn(
             links.set_wake_token(PeerId(i), Some(Bytes::copy_from_slice(token.as_bytes())));
         }
     }
-    tokio::spawn(follow_identity_changes(
+    tokio::spawn(tasks.track_future(follow_identity_changes(
         Arc::downgrade(&links),
         identity.changes(),
         cancel,
-    ));
+    )));
     Ok(Some(links))
 }
 

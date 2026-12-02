@@ -1209,6 +1209,10 @@ async fn main() -> Result<()> {
     // listeners, mgmt). Created before `post_build.apply` so installer-
     // deferred Producer tasks bind to the same shutdown signal.
     let cancel = CancellationToken::new();
+    // Every background task of the trust and link subsystems runs on this
+    // tracker: at shutdown, after `cancel`, it is closed and awaited, so
+    // nothing of them still runs when the engine stops.
+    let tasks = tokio_util::task::TaskTracker::new();
 
     // Engine-backed certificate fetching (one helper, two validators):
     //
@@ -1241,7 +1245,8 @@ async fn main() -> Result<()> {
     // `/localhost/nfd` + `/localhop/nfd` FIB entries are installed by
     // `ndn_mgmt::mount_management` below.
 
-    let published_contexts = context_publisher.map(|publisher| publisher.spawn(&engine));
+    let published_contexts = context_publisher
+        .map(|publisher| publisher.spawn(&engine, cancel.child_token(), &tasks));
 
     // The trust and links change notifications (`/localhost/nfd/security/
     // notifications`, `/localhost/nfd/links/notifications`): made before
@@ -1320,6 +1325,7 @@ async fn main() -> Result<()> {
         &signing_keys,
         &trust_keyring,
         cancel.child_token(),
+        &tasks,
     );
     // A ForwardingHint naming this device (or a name under it) has reached
     // it: forwarded by name. One naming its namespace has not.
@@ -1338,6 +1344,7 @@ async fn main() -> Result<()> {
         links::ca_keys(&ca_hosts),
         &fwd_config,
         cancel.child_token(),
+        &tasks,
     )?;
     #[cfg(feature = "quic")]
     if let Some(links) = &links {
@@ -1393,9 +1400,10 @@ async fn main() -> Result<()> {
         Arc::clone(&trust_admin),
         fwd_config.security.context_refresh_secs,
         cancel.clone(),
+        &tasks,
     );
     if let Some(groups) = context_sync_groups {
-        groups.spawn(Arc::clone(&trust_admin.ns), cancel.child_token());
+        groups.spawn(Arc::clone(&trust_admin.ns), cancel.child_token(), &tasks);
     }
     // Renew this node's certificates before they expire (`[security]
     // renew_before`); `ndn-fwd renew` renews now.
@@ -1403,6 +1411,7 @@ async fn main() -> Result<()> {
         Arc::clone(&trust_admin),
         fwd_config.security.renew_before,
         cancel.clone(),
+        &tasks,
     );
     // Finish this node's requests for an admin's approval (`ndn-fwd enroll
     // --role admin|node`) the moment an admin decides (a held status
@@ -1696,6 +1705,8 @@ async fn main() -> Result<()> {
         links.shutdown().await;
     }
     cancel.cancel();
+    tasks.close();
+    tasks.wait().await;
 
     let _ = ndn_handler_task.await;
     let _ = ndn_listener_task.await;

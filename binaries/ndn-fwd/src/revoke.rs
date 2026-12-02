@@ -733,7 +733,11 @@ mod tests {
             .build()
             .await
             .unwrap();
-        let _serving = publisher.spawn(&engine);
+        let _serving = publisher.spawn(
+            &engine,
+            tokio_util::sync::CancellationToken::new(),
+            &tokio_util::task::TaskTracker::new(),
+        );
         let relay = admin(engine, relay, vec![Arc::clone(&node.ca)]);
         assert!(node.ca.get_served_cert(&certificate).is_some());
 

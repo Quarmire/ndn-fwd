@@ -34,9 +34,10 @@ pub(crate) fn spawn(
     signing_keys: &[Name],
     keyring: &Keyring,
     cancel: CancellationToken,
+    tasks: &tokio_util::task::TaskTracker,
 ) -> Arc<OwnCertificates> {
     let stored = pib.map(stored_certificates).unwrap_or_default();
-    OwnCertificates::spawn(engine, stored, signing_keys, keyring, cancel)
+    OwnCertificates::spawn(engine, stored, signing_keys, keyring, cancel, tasks)
 }
 
 /// The certificate Data the PIB at `pib` stores: every valid certificate of
@@ -121,7 +122,14 @@ mod tests {
             .unwrap();
         // Answers come from the server, not the content store.
         engine.cs().set_serve(false);
-        let own = spawn(&engine, Some(pib), &[], keyring, cancel.child_token());
+        let own = spawn(
+            &engine,
+            Some(pib),
+            &[],
+            keyring,
+            cancel.child_token(),
+            &tokio_util::task::TaskTracker::new(),
+        );
         (engine, shutdown, own)
     }
 
@@ -296,6 +304,7 @@ mod tests {
             std::slice::from_ref(kc.key_name()),
             &keyring,
             cancel.child_token(),
+            &tokio_util::task::TaskTracker::new(),
         );
 
         let served = fetch(&engine, kc.key_name(), &cancel)

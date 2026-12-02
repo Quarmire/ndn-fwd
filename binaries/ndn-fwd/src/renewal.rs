@@ -26,6 +26,7 @@ pub(crate) fn spawn_periodic(
     admin: Arc<TrustAdmin>,
     renew_before: RenewBeforeConfig,
     cancel: CancellationToken,
+    tasks: &tokio_util::task::TaskTracker,
 ) {
     let before = match renew_before {
         RenewBeforeConfig::Off => {
@@ -39,7 +40,7 @@ pub(crate) fn spawn_periodic(
         RenewBeforeConfig::Before(d) => RenewBefore::Remaining(d),
     };
     let vault: Arc<dyn KeyVault> = admin.vault.clone();
-    ndn_namespace::renewal::spawn_periodic(Arc::clone(&admin.ns), vault, before, cancel);
+    ndn_namespace::renewal::spawn_periodic(Arc::clone(&admin.ns), vault, before, cancel, tasks);
 }
 
 #[cfg(test)]
@@ -172,6 +173,7 @@ mod tests {
             Arc::clone(&admin),
             RenewBeforeConfig::Fraction(0.999_999),
             cancel.clone(),
+            &tokio_util::task::TaskTracker::new(),
         );
         admin.ns.notify_certificates_changed();
         let renewed = tokio::time::timeout(Duration::from_secs(20), async {
@@ -215,6 +217,7 @@ mod tests {
             Arc::clone(&admin),
             RenewBeforeConfig::Before(lifetime + Duration::from_secs(86_400)),
             cancel.clone(),
+            &tokio_util::task::TaskTracker::new(),
         );
         admin.ns.notify_certificates_changed();
         tokio::time::sleep(Duration::from_secs(4)).await;

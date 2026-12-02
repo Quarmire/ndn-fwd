@@ -64,7 +64,7 @@ ndn-link      = { workspace = true, features = ["engine"] }
 ndn-face-quic = { workspace = true }
 ndn-transport = { workspace = true }
 ndn-sync      = { workspace = true }
-tokio-util    = { workspace = true }
+tokio-util    = { workspace = true, features = ["rt"] }
 tracing            = { workspace = true }
 tracing-subscriber = { workspace = true }
 

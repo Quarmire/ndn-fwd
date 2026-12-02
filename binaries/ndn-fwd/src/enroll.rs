@@ -188,7 +188,11 @@ pub(crate) mod tests {
                 .cloned()
                 .expect("a namespace CA offers device-approval"),
         );
-        let root_contexts = publisher.spawn(&engine);
+        let root_contexts = publisher.spawn(
+            &engine,
+            CancellationToken::new(),
+            &tokio_util::task::TaskTracker::new(),
+        );
         let events = Arc::new(Recorded::default());
         approvals.set_observer(ndn_mgmt::events::approval_observer(events.clone()));
 

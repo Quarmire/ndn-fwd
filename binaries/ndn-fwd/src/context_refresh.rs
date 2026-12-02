@@ -33,7 +33,12 @@ pub(crate) async fn apply_update(
 }
 
 /// Check every held context every `period_secs` (0: never), until `cancel`.
-pub(crate) fn spawn_periodic(admin: Arc<TrustAdmin>, period_secs: u64, cancel: CancellationToken) {
+pub(crate) fn spawn_periodic(
+    admin: Arc<TrustAdmin>,
+    period_secs: u64,
+    cancel: CancellationToken,
+    tasks: &tokio_util::task::TaskTracker,
+) {
     if period_secs == 0 {
         tracing::info!(
             target: "security",
@@ -47,6 +52,7 @@ pub(crate) fn spawn_periodic(admin: Arc<TrustAdmin>, period_secs: u64, cancel: C
         Arc::clone(&admin.ns),
         Duration::from_secs(period_secs),
         cancel,
+        tasks,
     );
 }
 
