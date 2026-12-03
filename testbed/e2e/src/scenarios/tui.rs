@@ -515,18 +515,29 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.step(
         "details: the event log of the main device's TUI tells each change",
         |cx| {
-            let kinds: Vec<String> = desk.app.model.log.iter().map(|l| l.kind.clone()).collect();
-            for want in [
+            const WANT: [&str; 6] = [
                 "invite-created",
                 "invite-redeemed",
                 "certificate-issued",
                 "approval-requested",
                 "approval-decided",
                 "context-updated",
-            ] {
-                if !kinds.iter().any(|k| k == want) {
-                    return Err(format!("no {want} event in the log: {kinds:?}"));
-                }
+            ];
+            // The events come on the notification stream, apart from the listings the step
+            // before waited on: the last one (the revocation's `context-updated`) may land after
+            // them, so the log is waited on, not looked at once.
+            let told = |app: &ndn_tui::app::App| {
+                WANT.iter()
+                    .all(|want| app.model.log.iter().any(|l| l.kind == *want))
+            };
+            if !rt.block_on(desk.settle(wait, told)) {
+                let kinds: Vec<String> =
+                    desk.app.model.log.iter().map(|l| l.kind.clone()).collect();
+                let missing: Vec<&str> = WANT
+                    .into_iter()
+                    .filter(|want| !kinds.iter().any(|k| k == want))
+                    .collect();
+                return Err(format!("no {missing:?} event in the log: {kinds:?}"));
             }
             desk.handle(Msg::Key(Key::Char('d')));
             capture(cx, &desk, "details", 140, 45)?;
