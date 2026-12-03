@@ -60,13 +60,16 @@
 //! holds a route. Alice's daemon holds nothing of carol's namespace and has
 //! no route toward it, so it could not fetch it by name. Alice offers a
 //! third space `/ia/32=data/trip3`; carol's device joins with the link
-//! alone. Carol's ask carries her lineage (version 1), and alice's host
+//! alone. Before, carol's namespace gains a long history: 15 ordinary
+//! versions (v3…v17, one more CA endpoint each) signed by her genesis root,
+//! handed to her daemon (a fixture). Carol's ask carries her shortest
+//! lineage (version 1 alone, invite spec §12 `anchor`), and alice's host
 //! adopts carol's namespace from it with no network, through her daemon
 //! (`security/context-adopt` with `ContextLineage`).
 //!
 //! Proves, for the self-certifying stranger: carol joins with the code
 //! alone and the answer names the third space, writer and /ia; alice's
-//! daemon holds carol's namespace at version 2 (and carol's holds /ia);
+//! daemon holds carol's namespace at version 17 (and carol's holds /ia);
 //! carol writes into the space and alice reads it; no config but carol's
 //! `[[relay]]` holds a route, a link, a peer or a relay.
 
@@ -641,6 +644,26 @@ fn self_certifying_stranger(sc: &mut Scenario, alice: &mut Host) -> Result<(), A
         },
     )?;
 
+    sc.step(
+        "carol's namespace gains a long history: 15 ordinary versions (v3…v17) signed by her \
+         genesis root, each handed to her daemon",
+        |cx| {
+            cx.concept("a self-certifying stranger with a long history");
+            let version = sign_ordinary_versions(cx, "carol", &carol_ns.ns, CAROL_HISTORY - 2)?;
+            if version != CAROL_HISTORY {
+                return Err(format!(
+                    "carol's namespace is at v{version}, not v{CAROL_HISTORY}"
+                ));
+            }
+            cx.expect_version("carol", &carol_ns.ns, CAROL_HISTORY)?;
+            cx.evidence(&format!(
+                "carol's daemon holds {} v{CAROL_HISTORY}",
+                carol_ns.ns
+            ));
+            Ok(())
+        },
+    )?;
+
     let mut carol = sc.step(
         "start the data layer on carol's device (ndn-heap, signing with her root device's key)",
         |cx| Host::start(cx, "carol", &carol_ns.root.identity),
@@ -694,8 +717,11 @@ fn self_certifying_stranger(sc: &mut Scenario, alice: &mut Host) -> Result<(), A
                 ));
             }
             cx.evidence(&format!("carol joined: {joined}"));
-            cx.expect_version("alice", &carol_ns.ns, 2)?;
-            cx.evidence(&format!("alice's daemon holds {} v2", carol_ns.ns));
+            cx.expect_version("alice", &carol_ns.ns, CAROL_HISTORY)?;
+            cx.evidence(&format!(
+                "alice's daemon holds {} v{CAROL_HISTORY}",
+                carol_ns.ns
+            ));
             let v = cx.version("carol", NAMESPACES.a).ok_or_else(|| {
                 format!("carol's daemon holds no trust context of {}", NAMESPACES.a)
             })?;
@@ -734,4 +760,72 @@ fn self_certifying_stranger(sc: &mut Scenario, alice: &mut Host) -> Result<(), A
         },
     )?;
     Ok(())
+}
+
+/// The version carol's namespace reaches before she joins: past the 16
+/// versions a whole lineage could carry.
+const CAROL_HISTORY: u64 = 17;
+
+/// The fixture of a long history (ndn-cert, not a CLI). On `node`'s PIB,
+/// sign `count` ordinary versions of the held context of `ns` (one more CA
+/// endpoint each) with its root store's passphrase, and hand each to its
+/// daemon (`security/context-update`), as `ndn-fwd revoke` hands its
+/// versions over. Returns the newest version.
+fn sign_ordinary_versions(cx: &mut Cx<'_>, node: &str, ns: &str, count: u64) -> StepResult<u64> {
+    use ndn_cert::{RootSecret, RootStore, read_stored_context};
+    use ndn_security::{FilePib, SignedTrustContext};
+    let err = |e: &dyn std::fmt::Display| e.to_string();
+    let (pib_dir, sock) = {
+        let n = cx.w.node(node);
+        (n.pib(), n.sock().display().to_string())
+    };
+    cx.note(&format!(
+        "fixture (ndn-cert, not a CLI): sign {count} ordinary versions of {ns} and hand each to \
+         {node}'s daemon with security/context-update"
+    ));
+    let ns = name(ns)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| err(&e))?;
+    rt.block_on(async move {
+        // The testbed's PIBs keep their keys in files: no keeper.
+        let pib = FilePib::open(&pib_dir, None).map_err(|e| err(&e))?;
+        let store = RootStore::open(&pib)
+            .map_err(|e| err(&e))?
+            .ok_or("the PIB holds no root store")?;
+        let secret = RootSecret::new(ROOT_PASS.as_bytes().to_vec());
+        let root = store.signer(Some(&secret)).await.map_err(|e| err(&e))?;
+        let client = ndn_ipc::MgmtClient::connect(&sock)
+            .await
+            .map_err(|e| err(&e))?;
+        let mut version = 0;
+        for _ in 0..count {
+            let (held, data) = read_stored_context(&pib_dir, &ns)
+                .map_err(|e| err(&e))?
+                .ok_or("the PIB holds no trust context")?;
+            version = held.version() + 1;
+            let content = data
+                .content()
+                .ok_or("the held trust context has no content")?;
+            let next = SignedTrustContext::decode_content(content, version)
+                .map_err(|e| err(&e))?
+                .with_ca_endpoint(ns.clone().append("CA").append(format!("v{version}")));
+            let signed = next
+                .sign_into_data_async(root.as_ref())
+                .await
+                .map_err(|e| err(&e))?;
+            let resp = client
+                .security_context_update(signed.raw().clone(), std::time::Duration::from_secs(30))
+                .await
+                .map_err(|e| err(&e))?;
+            if !resp.is_ok() {
+                return Err(format!(
+                    "the daemon did not take v{version} ({}): {}",
+                    resp.status_code, resp.status_text
+                ));
+            }
+        }
+        Ok(version)
+    })
 }
