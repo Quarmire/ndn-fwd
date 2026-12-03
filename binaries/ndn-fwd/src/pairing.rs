@@ -84,14 +84,15 @@ impl ndn_link::PairingCodes for OpenCodes {
         self.0.iter().any(Pairing::any_listed)
     }
 
-    fn code_request_for(
+    fn code_requests_for(
         &self,
         ns: &Name,
         peer: &ndn_face_quic::KeyFingerprint,
-    ) -> Option<ndn_link::CodeRequest> {
+    ) -> Vec<ndn_link::CodeRequest> {
         self.0
             .iter()
-            .find_map(|p| ndn_link::PairingCodes::code_request_for(p, ns, peer))
+            .flat_map(|p| ndn_link::PairingCodes::code_requests_for(p, ns, peer))
+            .collect()
     }
 }
 
