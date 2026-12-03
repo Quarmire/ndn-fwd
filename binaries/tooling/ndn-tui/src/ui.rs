@@ -1308,7 +1308,7 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
             } else {
                 row.device.clone()
             };
-            let text = vec![
+            let mut text = vec![
                 Line::from(format!(
                     "\"{who}\" asks to join {} as {}.",
                     row.namespace,
@@ -1338,7 +1338,12 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(Span::styled("a approve · n deny… · Esc later", bold())),
             ];
-            dialog(f, "Approve a device", Text::from(text), width, 17);
+            let power = words::role_power(&row.role);
+            if let Some(power) = power {
+                text.insert(1, Line::from(Span::styled(power, Style::new().fg(WARN))));
+            }
+            let height = 17 + u16::from(power.is_some());
+            dialog(f, "Approve a device", Text::from(text), width, height);
         }
         Modal::Deny { row, reason } => {
             let text = vec![

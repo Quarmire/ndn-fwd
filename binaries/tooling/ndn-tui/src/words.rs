@@ -2378,6 +2378,14 @@ fn secret_label(secret: Option<&str>) -> &'static str {
     }
 }
 
+/// What approving a device of `role` lets it do beyond its noun, when that is more than a
+/// device's own data: a node relays for the person's devices (pairing.md §9).
+pub fn role_power(role: &str) -> Option<&'static str> {
+    (role == "node").then_some(
+        "Once approved it relays for your devices: approve it only if it is your own box.",
+    )
+}
+
 /// A role as a noun with its article: `a member`, `an always-on helper`.
 pub fn a_role(role: &str) -> String {
     let noun = match role {
@@ -3058,6 +3066,18 @@ mod tests {
             "make an invite",
         ] {
             assert!(text.contains(part), "{part:?} is not in {text:?}");
+        }
+    }
+
+    /// R32 review F4: approving a node says what it will be able to do; other roles add
+    /// nothing beyond their noun.
+    #[test]
+    fn approving_a_node_says_it_relays() {
+        let note = role_power("node").expect("a node's power is said");
+        assert!(note.contains("relay"), "{note}");
+        assert!(note.contains("your own"), "{note}");
+        for role in ["member", "guest", "admin", ""] {
+            assert_eq!(role_power(role), None, "{role}");
         }
     }
 }
