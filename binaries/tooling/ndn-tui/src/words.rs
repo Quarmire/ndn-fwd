@@ -271,9 +271,18 @@ pub fn device_state(state: &DeviceState) -> String {
             "revoked at the CA only: its data stays accepted until the key is ended".to_owned()
         }
         DeviceState::Revoked {
-            by: RevokedBy::Version { version },
-        } => format!("removed in version {version}"),
+            by: RevokedBy::Version { version, lost_at },
+        } => match lost_at {
+            Some(at) => format!("removed in version {version}, lost {}", day_time(*at)),
+            None => format!("removed in version {version}"),
+        },
     }
+}
+
+/// The UTC day and minute of `ms` (Unix milliseconds): "2 Dec 2026, 14:00 UTC".
+fn day_time(ms: u64) -> String {
+    let minute = (ms % 86_400_000) / 60_000;
+    format!("{}, {:02}:{:02} UTC", day(ms), minute / 60, minute % 60)
 }
 
 /// The UTC day of `ms` (Unix milliseconds): "3 Jan 2027".

@@ -86,7 +86,10 @@ fn issued(device: &str, revoked: bool) -> IssuedEntry {
         device,
         if revoked {
             DeviceState::Revoked {
-                by: RevokedBy::Version { version: 2 },
+                by: RevokedBy::Version {
+                    version: 2,
+                    lost_at: None,
+                },
             }
         } else {
             DeviceState::Valid {
@@ -672,7 +675,10 @@ fn members_show_each_state_in_the_listing_order() {
         issued_in(
             "una",
             DeviceState::Revoked {
-                by: RevokedBy::Version { version: 8 },
+                by: RevokedBy::Version {
+                    version: 8,
+                    lost_at: Some(1_796_220_000_000),
+                },
             },
         ),
     ];
@@ -702,6 +708,11 @@ fn members_show_each_state_in_the_listing_order() {
     // The CA's record alone never reads as removed: its Data is accepted.
     let ca_only = words::device_state(&listed[3].state);
     assert!(!ca_only.contains("removed") && ca_only.contains("until the key is ended"));
+    // R29: the loss time the root signed into the key's cut.
+    assert_eq!(
+        words::device_state(&listed[6].state),
+        "removed in version 8, lost 2 Dec 2026, 14:00 UTC"
+    );
 }
 
 /// Invites marks pairing codes from `pairing`, and never shows the

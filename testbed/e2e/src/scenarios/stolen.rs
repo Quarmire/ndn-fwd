@@ -1146,7 +1146,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     )?;
     sc.step(
         "the owner revokes the phone with its cut, saying when it was lost: a new trust-context \
-         version; the revocation lists the entries the cut left out",
+         version; the revocation lists the entries the cut left out, and the root's devices \
+         list shows the phone's key revoked, lost at the time given (signed in the cut)",
         |cx| {
             let file = cut_file.display().to_string();
             let op = root_op(cx, &["revoke", PHONE, "--cut", &file, "--lost", &lost]);
@@ -1169,6 +1170,28 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 }
             }
             cx.evidence(&format!("the revocation lists left out: {listed:?}"));
+            let phone = format!("{phone_key}");
+            let mut state = serde_json::Value::Null;
+            wait_for(
+                cx,
+                &format!("the laptop lists {phone} revoked, lost at {lost}"),
+                CONVERGE,
+                |cx| {
+                    state = super::issued_states(cx, "laptop", NS)?
+                        .into_iter()
+                        .find(|(k, _)| name(k).ok() == name(&phone).ok())
+                        .map(|(_, s)| s)
+                        .unwrap_or_default();
+                    Ok(state["state"] == "revoked")
+                },
+            )?;
+            if state["by"]["lost_at"].as_u64() != Some(lost_ms) {
+                return Err(format!(
+                    "the laptop lists {phone} as {state}; expected revoked with lost_at \
+                     {lost_ms} ({lost}), the loss time signed into its cut"
+                ));
+            }
+            cx.evidence(&format!("the laptop lists {phone}: {state}"));
             Ok(())
         },
     )?;
