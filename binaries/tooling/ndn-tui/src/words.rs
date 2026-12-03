@@ -1095,9 +1095,9 @@ fn invite_phrase(w: &W<'_>) -> Option<String> {
                 .unwrap_or_else(|| "that".to_owned())
         ),
         "invite-role-needs-approval" => format!(
-            "a pairing code adds only a member or a guest to {ns}, never {}: make an invite of \
-             that role instead (an admin still approves the device)",
-            w.a_role("role", "a device of this role")
+            "a pairing code adds a member, a guest or an always-on helper to {ns}, never {}: \
+             make an invite of that role instead (an admin still approves the device)",
+            w.a_role("role", "a device that can add devices")
         ),
         "invite-expiry-invalid" => format!(
             "that invite lifetime{} is not valid",
@@ -3042,5 +3042,22 @@ mod tests {
         assert_eq!(refusal(&newer), "the neutral sentence");
         let detail_newer = Detail::new("some-newer-detail", "the neutral text");
         assert_eq!(detail(&detail_newer), "the neutral text");
+    }
+
+    /// A pairing code makes a member, a guest or an always-on helper (node);
+    /// only an admin is refused, and the sentence says so and what to do.
+    #[test]
+    fn a_pairing_code_refuses_only_an_admin() {
+        let r = TrustRefusal::new(code::INVITE_ROLE_NEEDS_APPROVAL, "neutral")
+            .with("role", "admin")
+            .with("namespace", "/home");
+        let text = refusal(&r);
+        for part in [
+            "always-on helper",
+            "never a device that can add devices",
+            "make an invite",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text:?}");
+        }
     }
 }

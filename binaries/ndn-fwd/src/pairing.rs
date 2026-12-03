@@ -1,5 +1,5 @@
 //! Pairing a device by a short code (`ndn-rs/docs/specs/pairing.md`):
-//! `ndn-fwd pair [--role member|guest] [--device <name>] [--ttl <minutes>]
+//! `ndn-fwd pair [--role member|guest|node] [--device <name>] [--ttl <minutes>]
 //! [--ca <namespace>]` on the device running the namespace's CA, and
 //! `ndn-fwd pair <code> [--device <name>]` on the device that joins; the
 //! daemon's side of the mgmt verbs `ca/pair-make` and `security/pair`. A
@@ -164,7 +164,7 @@ pub(crate) async fn make(
             r.parse().map_err(|_| {
                 TrustRefusal::new(
                     code::INVITE_ROLE_UNKNOWN,
-                    format!("{r:?} is no role: pair a member or a guest"),
+                    format!("{r:?} is no role: pair a member, a guest or a node"),
                 )
                 .with("role", r)
             })
@@ -806,6 +806,31 @@ mod tests {
                 .code,
             code::INVITE_NO_CA.code
         );
+
+        // A node code: the namespace default approves a node on token then
+        // approval, so the code is made and shows its role; an admin code is
+        // refused saying why; an unknown role names the roles a code makes.
+        let with_role = |role: &str| ndn_cert::PairCodeRequest {
+            role: Some(role.into()),
+            device: Some("relay".into()),
+            ..Default::default()
+        };
+        let own = || Some(own_hint_at("192.168.1.2:6367".parse().unwrap()));
+        let node = make(&cas, None, &with_role("node"), "uid 1000 (bob)", own())
+            .await
+            .expect("a node code is made");
+        assert_eq!(node.role, "node");
+        assert_eq!(node.mode, "token-then-approval");
+        assert!(made_lines(&node).contains(&"role     = node".to_owned()));
+        let admin = make(&cas, None, &with_role("admin"), "uid 1000 (bob)", own())
+            .await
+            .expect_err("no admin code");
+        assert_eq!(admin.code, code::INVITE_ROLE_NEEDS_APPROVAL.code);
+        let unknown = make(&cas, None, &with_role("boss"), "uid 1000 (bob)", own())
+            .await
+            .expect_err("no such role");
+        assert_eq!(unknown.code, code::INVITE_ROLE_UNKNOWN.code);
+        assert!(unknown.reason.contains("a node"), "{}", unknown.reason);
 
         host.stop().await;
         drop(engine);

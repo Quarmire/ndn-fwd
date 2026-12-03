@@ -222,7 +222,7 @@ USAGE:
   ndn-fwd enroll --status [-c <config>]   this node's requests for an admin's
                                           approval: pending, issued, denied (and
                                           why), expired
-  ndn-fwd pair [--role member|guest] [--device <name>] [--ttl <minutes>]
+  ndn-fwd pair [--role member|guest|node] [--device <name>] [--ttl <minutes>]
                [--ca <namespace>] [-c <config>]
                                           on the CA's device: make a pairing
                                           code (one use, 5 minutes unless
@@ -232,7 +232,8 @@ USAGE:
                                           pair-lan-only warning) and expiry
                                           (the code is an invite: `ndn-fwd-tokens
                                           list` lists it, `ndn-fwd-tokens
-                                          withdraw <id>` ends it now)
+                                          withdraw <id>` ends it now; never an
+                                          admin: make an admin by invite)
   ndn-fwd pair <code> [--device <name>] [-c <config>]
                                           on the new device: pair by the code;
                                           shows six digits to compare with
