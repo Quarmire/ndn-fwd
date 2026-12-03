@@ -72,21 +72,26 @@ struct OpenCodes(Vec<Pairing>);
 
 #[cfg(feature = "quic")]
 impl ndn_link::PairingCodes for OpenCodes {
-    fn open_hints(&self) -> Vec<Name> {
-        self.0
-            .iter()
-            .filter_map(Pairing::open_hint_prefix)
-            .collect()
+    fn code_open_for(&self, ns: &Name) -> bool {
+        self.0.iter().any(|p| p.code_open_for(ns))
     }
 
-    fn listed_hints(&self) -> Vec<Name> {
-        self.0.iter().flat_map(Pairing::listed_hints).collect()
+    fn lists_hint(&self, name: &Name) -> bool {
+        self.0.iter().any(|p| p.lists_hint(name))
     }
 
-    fn has_pending_from_code(&self, ns: &Name, peer: &ndn_face_quic::KeyFingerprint) -> bool {
+    fn any_listed(&self) -> bool {
+        self.0.iter().any(Pairing::any_listed)
+    }
+
+    fn code_request_for(
+        &self,
+        ns: &Name,
+        peer: &ndn_face_quic::KeyFingerprint,
+    ) -> Option<ndn_link::CodeRequest> {
         self.0
             .iter()
-            .any(|p| ndn_link::PairingCodes::has_pending_from_code(p, ns, peer))
+            .find_map(|p| ndn_link::PairingCodes::code_request_for(p, ns, peer))
     }
 }
 
