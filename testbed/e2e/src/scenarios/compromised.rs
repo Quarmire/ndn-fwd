@@ -162,7 +162,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         "the root makes a pairing code: no relay is advertised, so its contact is the root's \
          own QUIC address and it warns pair-lan-only",
         |cx| {
-            let made = super::pairing::make_code(cx, "root", Some(60), Some("tablet"))?;
+            let made = super::pairing::make_code(cx, "root", None, Some(60), Some("tablet"))?;
             let own = format!("{}:{QUIC_PORT}", addr(1));
             if made.contact != own {
                 return Err(format!(

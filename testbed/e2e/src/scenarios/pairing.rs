@@ -61,14 +61,19 @@ pub(super) struct Made {
     pub(super) warnings: Vec<String>,
 }
 
-/// `ndn-fwd pair [--ttl <minutes>] [--device <device>]` on `node`, the CA.
+/// `ndn-fwd pair [--role <role>] [--ttl <minutes>] [--device <device>]` on
+/// `node`, the CA; the output must name the role (member unless given).
 pub(super) fn make_code(
     cx: &mut Cx<'_>,
     node: &str,
+    role: Option<&str>,
     ttl_minutes: Option<u64>,
     device: Option<&str>,
 ) -> StepResult<Made> {
     let mut op = cx.tool("ndn-fwd").arg("pair");
+    if let Some(r) = role {
+        op = op.args(["--role", r]);
+    }
     if let Some(m) = ttl_minutes {
         op = op.args(["--ttl", &m.to_string()]);
     }
@@ -86,6 +91,13 @@ pub(super) fn make_code(
         .and_then(|u| u.parse().ok())
         .ok_or("no until_secs in `ndn-fwd pair`'s output")?;
     let id = out.kv("id").ok_or("no id in `ndn-fwd pair`'s output")?;
+    let want = role.unwrap_or("member");
+    if out.kv("role").as_deref() != Some(want) {
+        return Err(format!(
+            "`ndn-fwd pair` made no {want} code: {}",
+            out.stdout
+        ));
+    }
     cx.evidence(&format!(
         "{node} made the code {code:?} (id {id}, contact {contact}, until {until})"
     ));
@@ -291,8 +303,15 @@ fn ended_refusal(refused: &str, next: &str, reason: &str, want: &str) -> StepRes
 }
 
 /// `node` pairs by `code`: it and the laptop show the same six digits, the
-/// person approves on the laptop, and `node` holds `<ns>/member/<node>`.
-fn pair_and_approve(cx: &mut Cx<'_>, node: &str, code: &str, ns: &str) -> StepResult<()> {
+/// laptop's pending request shows the role asked, the person approves on the
+/// laptop, and `node` holds `<ns>/<role>/<node>`.
+fn pair_and_approve(
+    cx: &mut Cx<'_>,
+    node: &str,
+    code: &str,
+    ns: &str,
+    role: &str,
+) -> StepResult<()> {
     let before = cx.certs(node);
     let mut joining = Joining::start(cx, node, code)?;
     let shown = joining.digits(Duration::from_secs(90))?;
@@ -313,6 +332,14 @@ fn pair_and_approve(cx: &mut Cx<'_>, node: &str, code: &str, ns: &str) -> StepRe
         ));
     }
     cx.evidence(&format!("laptop lists {shown}: the same six digits"));
+    let asked = format!("{role} {node:?}");
+    if !listed.kv_all("device").contains(&asked) {
+        return Err(format!(
+            "the laptop's pending request does not show {asked}: {}",
+            listed.stdout
+        ));
+    }
+    cx.evidence(&format!("laptop's request asks for {asked}"));
     let approve = cx
         .tool("ndn-fwd")
         .args(["approvals", "approve"])
@@ -321,7 +348,7 @@ fn pair_and_approve(cx: &mut Cx<'_>, node: &str, code: &str, ns: &str) -> StepRe
         .arg(cx.w.node("laptop").cfg_arg());
     cx.ok(approve, "approve")?;
     let out = joining.finished(Duration::from_secs(60))?;
-    let member = format!("{ns}/member/{node}");
+    let member = format!("{ns}/{role}/{node}");
     let cert = new_cert(cx, node, &before)?;
     if !cert.starts_with(&format!("{member}/KEY/")) {
         return Err(format!("{node} holds {cert}, not a {member} certificate"));
@@ -586,7 +613,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         "the laptop makes a pairing code (`ndn-fwd pair --device phone`): its first contact is the relay, no warning",
         |cx| {
             cx.concept("pairing code");
-            let made = make_code(cx, "laptop", None, Some("phone"))?;
+            let made = make_code(cx, "laptop", None, None, Some("phone"))?;
             let relay_at = format!("{}:{QUIC_PORT}", addr(RELAY));
             if made.contact != relay_at {
                 return Err(format!("the code's contact is {}, not the relay {relay_at}", made.contact));
@@ -620,7 +647,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
          the person approves on the laptop and the phone holds NS/member/phone",
         |cx| {
             cx.concept("pairing: token then approval");
-            pair_and_approve(cx, "phone", &made.code, &ns)
+            pair_and_approve(cx, "phone", &made.code, &ns, "member")
         },
     )?;
     sc.step(
@@ -655,7 +682,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
          tablet and withdraws it (`ndn-fwd-tokens withdraw <id>`); the tablet is refused it with \
          pair-withdrawn and make a new code, not as a first contact that did not answer",
         |cx| {
-            let made = make_code(cx, "laptop", None, Some("tablet"))?;
+            let made = make_code(cx, "laptop", None, None, Some("tablet"))?;
             wait_invite_state(cx, "laptop", &made.id, "outstanding", SHORT)?;
             let op = cx
                 .tool("ndn-fwd-tokens")
@@ -672,7 +699,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     // expired_code
     let short = sc.step(
         "expired_code: the laptop makes a code for one minute",
-        |cx| make_code(cx, "laptop", Some(1), Some("tablet")),
+        |cx| make_code(cx, "laptop", None, Some(1), Some("tablet")),
     )?;
     sc.step(
         "expired_code: once its signed expiry passed, the tablet is refused it with pair-expired",
@@ -697,7 +724,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     // a_denied_device_hears_why
     let denied = sc.step(
         "a_denied_device_hears_why: the laptop makes a code for the tablet",
-        |cx| make_code(cx, "laptop", None, Some("tablet")),
+        |cx| make_code(cx, "laptop", None, None, Some("tablet")),
     )?;
     sc.step(
         "a_denied_device_hears_why: the tablet pairs by the code; the person denies it on the \
@@ -732,10 +759,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
 
-    // an_open_code_survives_a_ca_restart
+    // an_open_code_survives_a_ca_restart, by a node code: a pairing code may make an always-on
+    // node (R32), still token then approval, the approval showing the node role.
     let open = sc.step(
-        "an_open_code_survives_a_ca_restart: the laptop makes a code for the tablet",
-        |cx| make_code(cx, "laptop", None, Some("tablet")),
+        "an_open_code_survives_a_ca_restart: the laptop makes a node code for the tablet \
+         (`ndn-fwd pair --role node`)",
+        |cx| make_code(cx, "laptop", Some("node"), None, Some("tablet")),
     )?;
     sc.step(
         "an_open_code_survives_a_ca_restart: the laptop's daemon (its CA) stops and starts again \
@@ -748,9 +777,10 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     sc.step(
-        "an_open_code_survives_a_ca_restart: the tablet pairs by the code made before the \
-         restart; the person approves and the tablet holds NS/member/tablet",
-        |cx| pair_and_approve(cx, "tablet", &open.code, &ns),
+        "an_open_code_survives_a_ca_restart: the tablet pairs through the relay by the node code \
+         made before the restart; the laptop's request shows node, the person approves and the \
+         tablet holds NS/node/tablet",
+        |cx| pair_and_approve(cx, "tablet", &open.code, &ns, "node"),
     )?;
     Ok(())
 }
