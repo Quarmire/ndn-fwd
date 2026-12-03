@@ -197,6 +197,30 @@ impl Joining {
             Err(format!("`ndn-fwd pair <code>` failed: {}", self.output()))
         }
     }
+
+    /// The pairing ends refused within `within` (after a denial): its output.
+    fn refused(&mut self, within: Duration) -> StepResult<String> {
+        let start = Instant::now();
+        while self.proc.alive() {
+            if start.elapsed() > within {
+                return Err(format!(
+                    "`ndn-fwd pair <code>` still waits {}s after the denial: {}",
+                    within.as_secs(),
+                    self.output()
+                ));
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let ok = self.proc.child.wait().map(|s| s.success()).unwrap_or(true);
+        if ok {
+            Err(format!(
+                "`ndn-fwd pair <code>` succeeded after a denial: {}",
+                self.output()
+            ))
+        } else {
+            Ok(self.output())
+        }
+    }
 }
 
 /// The six digits as one word.
@@ -660,6 +684,44 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             let certs = cx.certs("tablet");
             if certs.iter().any(|c| c.starts_with(&ns)) {
                 return Err(format!("the tablet holds {certs:?} after refused codes"));
+            }
+            Ok(())
+        },
+    )?;
+
+    // a_denied_device_hears_why
+    let denied = sc.step(
+        "a_denied_device_hears_why: the laptop makes a code for the tablet",
+        |cx| make_code(cx, "laptop", None, Some("tablet")),
+    )?;
+    sc.step(
+        "a_denied_device_hears_why: the tablet pairs by the code; the person denies it on the \
+         laptop with a reason, and the tablet's `pair` ends request-denied with that reason \
+         and no certificate",
+        |cx| {
+            const REASON: &str = "not one of ours";
+            let mut joining = Joining::start(cx, "tablet", &denied.code)?;
+            let shown = joining.digits(Duration::from_secs(90))?;
+            cx.evidence(&format!("tablet shows {shown}"));
+            let deny = cx
+                .tool("ndn-fwd")
+                .args(["approvals", "deny"])
+                .arg(digits_of(&shown))
+                .arg("--reason")
+                .arg(REASON)
+                .arg("-c")
+                .arg(cx.w.node("laptop").cfg_arg());
+            cx.ok(deny, "deny")?;
+            let out = joining.refused(Duration::from_secs(60))?;
+            if !out.contains("request-denied") || !out.contains(REASON) {
+                return Err(format!(
+                    "`ndn-fwd pair` did not say request-denied with the reason: {out}"
+                ));
+            }
+            cx.evidence(&format!("tablet: {}", out.trim()));
+            let certs = cx.certs("tablet");
+            if certs.iter().any(|c| c.starts_with(&ns)) {
+                return Err(format!("the tablet holds {certs:?} after a denial"));
             }
             Ok(())
         },
