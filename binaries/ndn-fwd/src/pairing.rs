@@ -66,8 +66,7 @@ impl Pairings {
     }
 }
 
-/// The open codes of every CA the daemon runs, as its links carry them on
-/// an introduction link (ndn-link §8.6).
+/// The codes of every CA the daemon runs, as its links carry them (ndn-link §8.1, §8.6).
 #[cfg(feature = "quic")]
 struct OpenCodes(Vec<Pairing>);
 
@@ -78,6 +77,16 @@ impl ndn_link::PairingCodes for OpenCodes {
             .iter()
             .filter_map(Pairing::open_hint_prefix)
             .collect()
+    }
+
+    fn listed_hints(&self) -> Vec<Name> {
+        self.0.iter().flat_map(Pairing::listed_hints).collect()
+    }
+
+    fn has_pending_from_code(&self, ns: &Name, peer: &ndn_face_quic::KeyFingerprint) -> bool {
+        self.0
+            .iter()
+            .any(|p| ndn_link::PairingCodes::has_pending_from_code(p, ns, peer))
     }
 }
 
