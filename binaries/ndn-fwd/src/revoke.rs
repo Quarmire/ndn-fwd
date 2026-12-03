@@ -527,9 +527,10 @@ mod tests {
     }
 
     /// A revocation with a cut handed to the daemon: the key is revoked
-    /// (the device name free for a new key), the cut is held as signed, the
-    /// CA keeps serving the key's certificate for the packets the cut
-    /// accepts, and a cut file the CLI reads is the cut signed.
+    /// (the device name free for a new key), the cut is held as signed (the
+    /// loss time given carried in it), the CA keeps serving the key's
+    /// certificate for the packets the cut accepts, and a cut file the CLI
+    /// reads is the cut signed.
     #[tokio::test]
     async fn a_revocation_with_a_cut_keeps_the_certificate_served() {
         let (root_dev, device) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -539,9 +540,11 @@ mod tests {
         let file = root_dev.path().join("phone.cut");
         std::fs::write(&file, written.encode()).unwrap();
         let path = file.to_str().unwrap();
-        let given = given_cut(&args(&["--lost", "2026-01-01T00:00:00Z"]), path, "revoke").unwrap();
+        let lost = "2026-01-01T00:00:00Z";
+        let given = given_cut(&args(&["--lost", lost]), path, "revoke").unwrap();
         assert_eq!(given.file, written);
-        let cut = written.cut.clone();
+        let mut cut = written.cut.clone();
+        cut.set_lost_at(parse_when(lost, now_ms()).unwrap());
 
         let bump = revocation_with(root_dev.path(), &identity, Some(given)).await;
         let daemon = admin(
