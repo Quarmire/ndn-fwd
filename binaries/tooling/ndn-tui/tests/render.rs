@@ -713,6 +713,7 @@ fn invites_mark_pairing_codes_and_never_show_the_hint() {
     pairing.info.pairing = Some(InvitePairing {
         hint: hint.into(),
         mode: "token".into(),
+        link: None,
     });
     pairing.info.device = Some("tablet".into());
     let mut app = app();

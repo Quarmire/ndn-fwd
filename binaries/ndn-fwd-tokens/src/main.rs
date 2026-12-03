@@ -470,6 +470,7 @@ mod tests {
                 pairing: Some(ndn_cert::InvitePairing {
                     hint: "ab".repeat(16),
                     mode: "token-then-approval".into(),
+                    link: None,
                 }),
                 approval_only: false,
             },
