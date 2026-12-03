@@ -1450,6 +1450,12 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
         "pair-withdrawn" => "the pairing code was withdrawn on the device that made it: make a \
                              new one"
             .to_owned(),
+        "pair-request-expired" => format!(
+            "{}, made with a pairing code, expired undecided with the code{}: make a new code \
+             and ask them to pair again",
+            w.named("request", "the request"),
+            w.paren("expired")
+        ),
         "pair-already-member" => format!(
             "this device is a member of {ns} already{}",
             w.paren("identity")
