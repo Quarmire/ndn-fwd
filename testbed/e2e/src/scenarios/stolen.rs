@@ -84,9 +84,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ndn_cert::CutFile;
+use ndn_namespace::root::revoke::format_when;
 use serde_json::Value;
 
 use super::data_host::{
@@ -164,12 +165,6 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or_default()
-}
-
-/// `ms` since the epoch in RFC 3339 with milliseconds: how the e2e answers
-/// `ndn-fwd revoke --lost` ("When did you lose it?").
-fn rfc3339(ms: u64) -> String {
-    humantime::format_rfc3339_millis(UNIX_EPOCH + Duration::from_millis(ms)).to_string()
 }
 
 fn peer(device: &str, host: u8) -> PeerCfg {
@@ -569,7 +564,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             }
             cx.evidence(&format!(
                 "lost at {lost_ms} ms ({}); the thief's PIB holds the phone's key {phone_key}",
-                rfc3339(lost_ms)
+                format_when(lost_ms)
             ));
             Ok(lost_ms)
         },
@@ -1068,7 +1063,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     let v0 = sc.world.held_version("laptop", NS).unwrap_or(0);
-    let lost = rfc3339(lost_ms);
+    let lost = format_when(lost_ms);
     sc.step(
         "a revocation of the phone with a cut of another key (the tab's) is refused and signs \
          nothing",
@@ -1125,7 +1120,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             let file = cut_file.display().to_string();
             let op = root_op(cx, &["revoke", PHONE, "--cut", &file]);
             cx.refused(op, "revoke with a cut, not saying when the phone was lost")?;
-            let early = rfc3339(lost_ms.saturating_sub(60_000));
+            let early = format_when(lost_ms.saturating_sub(60_000));
             let op = root_op(cx, &["revoke", PHONE, "--cut", &file, "--lost", &early]);
             cx.refused(
                 op,
