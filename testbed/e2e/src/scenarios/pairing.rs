@@ -5,27 +5,32 @@
 //!
 //! Topology (the phone-links shape): an open community relay (10.200.0.2,
 //! the root device of its own /pgr, listening for QUIC links); the laptop,
-//! root device and CA of /pg, behind a port-restricted cone NAT box (it
-//! dials, nothing reaches it unasked); the phone (.4) and a tablet (.5),
-//! daemons with empty PIBs that dial QUIC links. /pg is made with a new
-//! namespace's default policy (every member confirmed: an invite and the
-//! person's approval) and advertises the relay (`[[ca.relay]]`: its device
-//! name, link key and endpoint). The relay holds /pg's trust context; no
-//! config holds a route to /pg or /pg/CA.
+//! root device and CA of a self-certifying namespace `/user/<0xA1: SHA-256
+//! of its root>` (`ndn-fwd init --self-certifying`, NS below), behind a
+//! port-restricted cone NAT box (it dials, nothing reaches it unasked); the
+//! phone (.4) and a tablet (.5), daemons with empty PIBs that dial QUIC
+//! links. NS is made with a new namespace's default policy (every member
+//! confirmed: an invite and the person's approval); `ndn-fwd schema update`
+//! then signs v3 advertising the relay (`[[ca.relay]]`: its device name,
+//! link key and endpoint). The relay holds NS's trust context (its genesis
+//! from a link while its daemon is stopped, then v3 inline); no config holds
+//! a route to NS or NS/CA.
 //!
-//! Proves: the relay routes /pg/CA to the laptop because the laptop's link
+//! Proves: the relay routes NS/CA to the laptop because the laptop's link
 //! hello proves the CA key (ndn-link §10, CA routes); a code made on the
 //! laptop (`ndn-fwd pair`) carries the relay as its first contact, with no
 //! `pair-lan-only` warning; the phone (`ndn-fwd pair <code>`) shows the same
 //! six digits the laptop's `ndn-fwd approvals list` shows, and once the
-//! person approves there it holds `/pg/member/phone`; the code is listed
+//! person approves there it holds `NS/member/phone`; the code is listed
 //! among the CA's invites (`ndn-fwd-tokens list`) `outstanding` while open
 //! and `redeemed` once used, never with its token, and the laptop's
 //! `ca/issued-list` then lists the phone's key `valid` until its signed
-//! NotAfter; the used code is
-//! refused on the tablet with `pair-used` and what to do (get a new code);
-//! a code made for one minute is refused with `pair-expired` once its
-//! signed expiry passed.
+//! NotAfter; an ended code is refused with the reason the CA signed and
+//! what to do (make a new code), never as a CA that did not answer: the
+//! used code with `pair-used`, a withdrawn one with `pair-withdrawn`; a code
+//! made for one minute is refused with `pair-expired` once its signed expiry
+//! passed; an open code made before the CA's process restarts (same PIB)
+//! still pairs the tablet afterwards.
 
 use std::fs;
 use std::net::Ipv4Addr;
@@ -34,6 +39,7 @@ use std::time::{Duration, Instant};
 
 use super::data_host::{quic_faces_from, rib};
 use super::direct_paths::{link_list, quic_faces};
+use super::self_certifying::init_named;
 use super::shared::FAST_LINKS;
 use crate::nat::{Nat, NatKind};
 use crate::run::Proc;
@@ -41,14 +47,9 @@ use crate::scenarios::*;
 use crate::step::{Abort, Cx, Scenario, StepResult};
 use crate::world::{CaCfg, NodeCfg, QUIC_PORT};
 
-const NS: &str = "/pg";
 const RELAY_NS: &str = "/pgr";
 const RELAY: u8 = 2;
 const BOX: u8 = 1;
-
-fn n(s: &str) -> String {
-    format!("{NS}{s}")
-}
 
 /// A code `ndn-fwd pair` made: its text, id, signed expiry and warnings.
 pub(super) struct Made {
@@ -203,20 +204,104 @@ pub(super) fn digits_of(code: &str) -> String {
     code.split_whitespace().collect()
 }
 
-/// Wait until the relay routes `/pg/CA` over its QUIC link from the laptop's box `public`.
-fn ca_routed(cx: &mut Cx<'_>, public: Ipv4Addr) -> StepResult<()> {
+/// Wait until the relay routes `<ns>/CA` over its QUIC link from the laptop's box `public`.
+fn ca_routed(cx: &mut Cx<'_>, ns: &str, public: Ipv4Addr) -> StepResult<()> {
+    let ca = format!("{ns}/CA");
     wait_for(
         cx,
-        &format!("the relay routes {} to the laptop's link", n("/CA")),
+        &format!("the relay routes {ca} to the laptop's link"),
         SHORT,
         |cx| {
             let to_laptop = quic_faces_from(cx, "relay", public)?;
-            Ok(rib(cx, "relay", &n("/CA"))?
+            Ok(rib(cx, "relay", &ca)?
                 .iter()
                 .any(|(face, _)| to_laptop.contains(face)))
         },
     )
     .map(|_| ())
+}
+
+/// The anchor link carrying version `version` of `ns`'s trust context
+/// inline, as `node` (its root device) stored it, under the expected
+/// fingerprint `fp` (hex) init printed.
+fn inline_link(cx: &Cx<'_>, node: &str, ns: &str, fp: &str, version: u64) -> StepResult<String> {
+    let name: ndn_packet::Name = ns.parse().map_err(|e| format!("{ns}: {e:?}"))?;
+    let path = ndn_cert::context_version_path(&cx.w.node(node).pib(), &name, version);
+    let wire = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if fp.len() != 64 {
+        return Err(format!("anchor_fp {fp} is not 32 bytes of hex"));
+    }
+    let mut fingerprint = [0u8; 32];
+    for (i, b) in fingerprint.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&fp[2 * i..2 * i + 2], 16)
+            .map_err(|e| format!("anchor_fp {fp}: {e}"))?;
+    }
+    Ok(ndn_trust_envelope::TrustEnvelope::Anchor {
+        namespace: Some(ns.to_owned()),
+        fingerprint: Some(fingerprint),
+        version: Some(version),
+        context_data: Some(wire.into()),
+        context_content: None,
+    }
+    .to_uri())
+}
+
+/// An ended code's refusal: `want`, get-invite, the reason saying to make a
+/// new code — never a first contact that did not answer.
+fn ended_refusal(refused: &str, next: &str, reason: &str, want: &str) -> StepResult<()> {
+    if refused != want
+        || next != "get-invite"
+        || !reason.contains("make a new code")
+        || reason.contains("did not answer")
+    {
+        return Err(format!(
+            "expected {want} / get-invite / make a new code, got {refused} / {next} / {reason}"
+        ));
+    }
+    Ok(())
+}
+
+/// `node` pairs by `code`: it and the laptop show the same six digits, the
+/// person approves on the laptop, and `node` holds `<ns>/member/<node>`.
+fn pair_and_approve(cx: &mut Cx<'_>, node: &str, code: &str, ns: &str) -> StepResult<()> {
+    let before = cx.certs(node);
+    let mut joining = Joining::start(cx, node, code)?;
+    let shown = joining.digits(Duration::from_secs(90))?;
+    cx.evidence(&format!("{node} shows {shown}"));
+    let op = cx
+        .tool("ndn-fwd")
+        .args(["approvals", "list", "-c"])
+        .arg(cx.w.node("laptop").cfg_arg());
+    let listed = cx.ok(op, "approvals list")?;
+    let pending: Vec<String> = listed
+        .kv_all("code")
+        .into_iter()
+        .map(|c| digits_of(&c))
+        .collect();
+    if !pending.contains(&digits_of(&shown)) {
+        return Err(format!(
+            "the laptop lists {pending:?}, not {node}'s {shown}"
+        ));
+    }
+    cx.evidence(&format!("laptop lists {shown}: the same six digits"));
+    let approve = cx
+        .tool("ndn-fwd")
+        .args(["approvals", "approve"])
+        .arg(digits_of(&shown))
+        .arg("-c")
+        .arg(cx.w.node("laptop").cfg_arg());
+    cx.ok(approve, "approve")?;
+    let out = joining.finished(Duration::from_secs(60))?;
+    let member = format!("{ns}/member/{node}");
+    let cert = new_cert(cx, node, &before)?;
+    if !cert.starts_with(&format!("{member}/KEY/")) {
+        return Err(format!("{node} holds {cert}, not a {member} certificate"));
+    }
+    if !out.contains(&member) {
+        return Err(format!("`ndn-fwd pair` did not say {node} enrolled: {out}"));
+    }
+    cx.evidence(&format!("{node} holds {cert}"));
+    Ok(())
 }
 
 pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
@@ -296,43 +381,80 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     // The relay as the trust context advertises it, stated in the CA's `[ca]`: the node device
-    // of /pg it becomes (a relay carries a namespace's enrollment links only as a device of it,
+    // of NS it becomes (a relay carries a namespace's enrollment links only as a device of it,
     // ndn-link §8.1), its link key and its endpoint.
-    let advertised = format!(
-        "[[ca.relay]]\ndevice = \"{}\"\nkey = \"{relay_key}\"\nendpoint = \"{}:{QUIC_PORT}\"\n",
-        n("/node/relay"),
-        addr(RELAY)
-    );
-    let root = sc.step(
-        &format!(
-            "the laptop creates {NS} with the new default policy, advertising the relay \
-             ([[ca.relay]]: the node device name it will hold, its link key and endpoint)"
-        ),
+    let advertised = |ns: &str| {
+        format!(
+            "[[ca.relay]]\ndevice = \"{ns}/node/relay\"\nkey = \"{relay_key}\"\nendpoint = \"{}:{QUIC_PORT}\"\n",
+            addr(RELAY)
+        )
+    };
+    let named = sc.step(
+        "the laptop creates a self-certifying namespace NS (init --self-certifying: /user/<0xA1: \
+         SHA-256 of its new root key>) with the new default policy; `ndn-fwd schema update` \
+         signs v3 advertising the relay ([[ca.relay]]: the node device name it will hold, its \
+         link key and endpoint)",
         |cx| {
+            cx.concept("self-certifying namespace /user/<hash>");
+            let named = init_named(cx, "laptop", "laptop")?;
+            let ns = named.ns.clone();
             cx.w.node_mut("laptop").cfg.extra_toml =
-                format!("[ca]\nprefix = \"{NS}\"\n\n{advertised}");
-            let (root, _) = init_root_with(
-                cx,
-                "laptop",
-                NS,
-                "laptop",
-                true,
-                crate::world::Enrolment::NewDefault,
-            )?;
-            Ok(root)
+                format!("[ca]\nprefix = \"{ns}\"\n\n{}", advertised(&ns));
+            let laptop = cx.w.node("laptop");
+            fs::write(laptop.config(), laptop.render())
+                .map_err(|e| format!("{}: {e}", laptop.config().display()))?;
+            let op = cx
+                .tool("ndn-fwd")
+                .args(["schema", "update", "--namespace", &ns, "-c"])
+                .arg(cx.w.node("laptop").cfg_arg())
+                .env("NDN_ROOT_PASSPHRASE", ROOT_PASS);
+            let out = cx.ok(op, "schema update (advertise the relay)")?;
+            cx.expect_version("laptop", &ns, 3)?;
+            if !out.stdout.contains(&format!("{ns}/node/relay")) {
+                return Err(format!(
+                    "schema update did not advertise the relay: {}",
+                    out.stdout
+                ));
+            }
+            Ok(named)
         },
     )?;
+    let ns = named.ns.clone();
+    let root = named.root.clone();
+    let n = |s: &str| format!("{ns}{s}");
+    let advertised = advertised(&ns);
+    // A self-certifying namespace a node does not hold is adopted only from its genesis: with a
+    // network, by name (version 1 fetched); the relay has no route to NS (none is to be
+    // configured), so it takes the genesis from a link with its daemon stopped — checked against
+    // the name alone — and then v3 inline, chained from the version 1 it holds.
     sc.step(
-        &format!("the relay adopts {NS}'s anchor (inline link)"),
+        &format!(
+            "the relay adopts {ns}: its genesis (v1 inline, daemon stopped: checked against the \
+             name), then v3 inline from it"
+        ),
         |cx| {
+            let genesis = inline_link(cx, "laptop", &ns, &root.fp, 1)?;
+            let newest = inline_link(cx, "laptop", &ns, &root.fp, 3)?;
+            cx.stop("relay");
             let op = cx
                 .tool("ndn-fwd")
                 .arg("adopt")
-                .arg(&root.link_inline)
+                .arg(&genesis)
                 .arg("-c")
                 .arg(cx.w.node("relay").cfg_arg());
-            cx.ok(op, "adopt")?;
-            cx.expect_version("relay", NS, 1)
+            let out = cx.ok(op, "adopt the genesis (offline)")?;
+            if !out.stdout.contains("version              = 1") {
+                return Err(format!("the offline adopt did not take v1: {}", out.stdout));
+            }
+            cx.start("relay")?;
+            let op = cx
+                .tool("ndn-fwd")
+                .arg("adopt")
+                .arg(&newest)
+                .arg("-c")
+                .arg(cx.w.node("relay").cfg_arg());
+            cx.ok(op, "adopt v3")?;
+            cx.expect_version("relay", &ns, 3)
         },
     )?;
     sc.step(
@@ -342,7 +464,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             laptop.cfg.identity = Some(root.identity.clone());
             laptop.cfg.extra_toml = format!("{FAST_LINKS}\n{advertised}");
             laptop.cfg.ca = Some(CaCfg {
-                prefix: NS.into(),
+                prefix: ns.clone(),
                 identity: n("/CA"),
                 member_days: None,
             });
@@ -365,30 +487,28 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         ),
         |cx| {
             cx.concept("CA route by proof of the CA key");
-            ca_routed(cx, box_public)?;
+            ca_routed(cx, &ns, box_public)?;
             let routes = rib(cx, "relay", &n("/CA"))?;
             cx.evidence(&format!("relay rib {}: {routes:?}", n("/CA")));
-            for (node, prefix) in [("relay", NS)] {
-                if !rib(cx, node, prefix)?.is_empty() {
-                    return Err(format!(
-                        "{node} routes {prefix} itself: no route was to be configured"
-                    ));
-                }
+            if !rib(cx, "relay", &ns)?.is_empty() {
+                return Err(format!(
+                    "relay routes {ns} itself: no route was to be configured"
+                ));
             }
             Ok(())
         },
     )?;
     // A relay carries a joiner's enrollment link for a namespace only when it holds a device
     // certificate there whose role the link policy lets relay (ndn-link §8.1): the relay becomes
-    // /pg's node device (a membership beside its /pgr link key), enrolling over the CA route the
+    // NS's node device (a membership beside its /pgr link key), enrolling over the CA route the
     // laptop's proof gave it. The new default policy asks an invite and an admin's approval.
     sc.step(
         &format!(
-            "the relay becomes a node device of {NS} over that route (an invite and the laptop's \
-             approval), so it may carry {NS}'s enrollment links"
+            "the relay becomes a node device of {ns} over that route (an invite and the laptop's \
+             approval), so it may carry {ns}'s enrollment links"
         ),
         |cx| {
-            let invite = mint_as(cx, "laptop", NS, &root.fp, "node", 1, Some("1h"))?
+            let invite = mint_as(cx, "laptop", &ns, &root.fp, "node", 1, Some("1h"))?
                 .pop()
                 .ok_or("ndn-fwd-tokens made no invite")?;
             let before = cx.certs("relay");
@@ -419,15 +539,15 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             )?;
             // Its trusted prefixes changed, so it links to the laptop again to show them: the CA
             // route returns with the new link.
-            ca_routed(cx, box_public)?;
+            ca_routed(cx, &ns, box_public)?;
             let routes = rib(cx, "relay", &n("/CA"))?;
             cx.evidence(&format!(
                 "relay rib {} after it linked again: {routes:?}",
                 n("/CA")
             ));
-            if !rib(cx, "relay", NS)?.is_empty() {
+            if !rib(cx, "relay", &ns)?.is_empty() {
                 return Err(format!(
-                    "the relay routes {NS} itself: no route was to be configured"
+                    "the relay routes {ns} itself: no route was to be configured"
                 ));
             }
             Ok(())
@@ -442,8 +562,10 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             if made.contact != relay_at {
                 return Err(format!("the code's contact is {}, not the relay {relay_at}", made.contact));
             }
-            if !made.code.starts_with(&format!("{} {relay_at} ", n("/CA"))) {
-                return Err(format!("the code is not `{} <relay> <words>`: {:?}", n("/CA"), made.code));
+            // A self-certifying namespace is typed as `/user/161=*`: the words carry its digest.
+            let ca = "/user/161=*/CA";
+            if !made.code.starts_with(&format!("{ca} {relay_at} ")) {
+                return Err(format!("the code is not `{ca} <relay> <words>`: {:?}", made.code));
             }
             if !made.warnings.is_empty() {
                 return Err(format!("a code with a relay warns: {:?}", made.warnings));
@@ -466,46 +588,10 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     // pair_then_approve
     sc.step(
         "pair_then_approve: the phone pairs by the code; it and the laptop show the same six digits; \
-         the person approves on the laptop and the phone holds /pg/member/phone",
+         the person approves on the laptop and the phone holds NS/member/phone",
         |cx| {
             cx.concept("pairing: token then approval");
-            let before = cx.certs("phone");
-            let mut joining = Joining::start(cx, "phone", &made.code)?;
-            let shown = joining.digits(Duration::from_secs(90))?;
-            cx.evidence(&format!("phone shows {shown}"));
-            let op = cx
-                .tool("ndn-fwd")
-                .args(["approvals", "list", "-c"])
-                .arg(cx.w.node("laptop").cfg_arg());
-            let listed = cx.ok(op, "approvals list")?;
-            let pending: Vec<String> = listed
-                .kv_all("code")
-                .into_iter()
-                .map(|c| digits_of(&c))
-                .collect();
-            if !pending.contains(&digits_of(&shown)) {
-                return Err(format!(
-                    "the laptop lists {pending:?}, not the phone's {shown}"
-                ));
-            }
-            cx.evidence(&format!("laptop lists {}: the same six digits", shown));
-            let approve = cx
-                .tool("ndn-fwd")
-                .args(["approvals", "approve"])
-                .arg(digits_of(&shown))
-                .arg("-c")
-                .arg(cx.w.node("laptop").cfg_arg());
-            cx.ok(approve, "approve")?;
-            let out = joining.finished(Duration::from_secs(60))?;
-            let cert = new_cert(cx, "phone", &before)?;
-            if !cert.starts_with(&n("/member/phone/KEY/")) {
-                return Err(format!("the phone holds {cert}, not a {} certificate", n("/member/phone")));
-            }
-            if !out.contains(&n("/member/phone")) {
-                return Err(format!("`ndn-fwd pair` did not say the phone enrolled: {out}"));
-            }
-            cx.evidence(&format!("phone holds {cert}"));
-            Ok(())
+            pair_and_approve(cx, "phone", &made.code, &ns)
         },
     )?;
     sc.step(
@@ -515,7 +601,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             cx.concept("devices list");
             wait_invite_state(cx, "laptop", &made.id, "redeemed", SHORT)?;
             let (key, state) =
-                wait_issued_state(cx, "laptop", NS, &n("/member/phone"), "valid", SHORT)?;
+                wait_issued_state(cx, "laptop", &ns, &n("/member/phone"), "valid", SHORT)?;
             let until = state["until"].as_u64().unwrap_or(0);
             if until <= crate::world::now_unix() as u64 * 1000 {
                 return Err(format!(
@@ -526,15 +612,31 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
 
-    // a_used_code_is_refused_with_what_to_do
+    // an_ended_code_is_refused_with_its_reason
     sc.step(
-        "a_used_code_is_refused_with_what_to_do: the tablet is refused the used code with pair-used and get a new code",
+        "an_ended_code_is_refused_with_its_reason (used): the tablet is refused the used code with \
+         pair-used and make a new code, not as a first contact that did not answer",
         |cx| {
             let (refused, next, reason) = pair_refused(cx, "tablet", &made.code)?;
-            if refused != "pair-used" || next != "get-invite" || !reason.contains("make a new code") {
-                return Err(format!("expected pair-used / get-invite / make a new code, got {refused} / {next} / {reason}"));
-            }
-            Ok(())
+            ended_refusal(&refused, &next, &reason, "pair-used")
+        },
+    )?;
+    sc.step(
+        "an_ended_code_is_refused_with_its_reason (withdrawn): the laptop makes a code for the \
+         tablet and withdraws it (`ndn-fwd-tokens withdraw <id>`); the tablet is refused it with \
+         pair-withdrawn and make a new code, not as a first contact that did not answer",
+        |cx| {
+            let made = make_code(cx, "laptop", None, Some("tablet"))?;
+            wait_invite_state(cx, "laptop", &made.id, "outstanding", SHORT)?;
+            let op = cx
+                .tool("ndn-fwd-tokens")
+                .arg("-c")
+                .arg(cx.w.node("laptop").cfg_arg())
+                .args(["withdraw", &made.id]);
+            cx.ok(op, "withdraw the code")?;
+            wait_invite_state(cx, "laptop", &made.id, "withdrawn", SHORT)?;
+            let (refused, next, reason) = pair_refused(cx, "tablet", &made.code)?;
+            ended_refusal(&refused, &next, &reason, "pair-withdrawn")
         },
     )?;
 
@@ -556,11 +658,32 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 ));
             }
             let certs = cx.certs("tablet");
-            if certs.iter().any(|c| c.starts_with(NS)) {
+            if certs.iter().any(|c| c.starts_with(&ns)) {
                 return Err(format!("the tablet holds {certs:?} after refused codes"));
             }
             Ok(())
         },
+    )?;
+
+    // an_open_code_survives_a_ca_restart
+    let open = sc.step(
+        "an_open_code_survives_a_ca_restart: the laptop makes a code for the tablet",
+        |cx| make_code(cx, "laptop", None, Some("tablet")),
+    )?;
+    sc.step(
+        "an_open_code_survives_a_ca_restart: the laptop's daemon (its CA) stops and starts again \
+         on the same PIB; it links to the relay again and still lists the code outstanding",
+        |cx| {
+            cx.stop("laptop");
+            cx.start("laptop")?;
+            ca_routed(cx, &ns, box_public)?;
+            wait_invite_state(cx, "laptop", &open.id, "outstanding", SHORT)
+        },
+    )?;
+    sc.step(
+        "an_open_code_survives_a_ca_restart: the tablet pairs by the code made before the \
+         restart; the person approves and the tablet holds NS/member/tablet",
+        |cx| pair_and_approve(cx, "tablet", &open.code, &ns),
     )?;
     Ok(())
 }
