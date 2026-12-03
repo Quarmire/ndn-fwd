@@ -630,13 +630,16 @@ impl ndn_cert::CaExchange for HostExchange {
 }
 
 impl DaemonHost {
-    /// The versions of this device's namespace before `newest`, oldest
-    /// first, as the PIB keeps them: its lineage, sent for a self-certifying
-    /// namespace only (invite.md §8.2 step 5, §9.3 step 2). A version that is
-    /// not readable, or a gap, gives no lineage at all (a partial one would
-    /// not reach the presented context): logged, and the introduction then
-    /// presents the context alone.
-    fn lineage(&self, newest: u64) -> Vec<Bytes> {
+    /// The shortest lineage of this device's namespace up to `newest`, its
+    /// presented context (`ndn_cert::shortest_lineage` of the versions the
+    /// PIB keeps before it, oldest first, then `newest`), sent for a
+    /// self-certifying namespace only (invite.md §8.2 step 5, §9.3 step 2,
+    /// §12 `anchor`). The versions kept may skip some (a namespace itself
+    /// adopted from a shortest lineage); each follows the one kept before it
+    /// by continuity, so the shortest lineage of them reaches `newest`. A
+    /// version that is not readable, or no version 1, gives no lineage at
+    /// all: logged, and the introduction then presents the context alone.
+    fn lineage(&self, newest: &ndn_packet::Data, newest_version: u64) -> Vec<Bytes> {
         if !matches!(
             ndn_security::self_certifying::self_certifying_digest(&self.namespace),
             Ok(Some(_))
@@ -654,21 +657,10 @@ impl DaemonHost {
                 return Vec::new();
             }
         };
-        let mut lineage = Vec::new();
+        let mut versions = Vec::new();
         for (path, read) in stored {
             match read {
-                Ok((ctx, data)) if ctx.version() < newest => {
-                    if ctx.version() != lineage.len() as u64 + 1 {
-                        tracing::warn!(
-                            namespace = %self.namespace,
-                            "the PIB lacks version {} of this device's trust context, so an \
-                             introduction carries no lineage",
-                            lineage.len() + 1
-                        );
-                        return Vec::new();
-                    }
-                    lineage.push(data.raw().clone());
-                }
+                Ok((ctx, data)) if ctx.version() < newest_version => versions.push(data),
                 Ok(_) => {}
                 Err(e) => {
                     tracing::warn!(
@@ -681,7 +673,25 @@ impl DaemonHost {
                 }
             }
         }
-        lineage
+        let has_genesis = versions
+            .first()
+            .is_some_and(|v| v.name.components().last().and_then(|c| c.as_version()) == Some(1));
+        if newest_version > 1 && !has_genesis {
+            tracing::warn!(
+                namespace = %self.namespace,
+                "the PIB lacks version 1 of this device's trust context, so an introduction \
+                 carries no lineage"
+            );
+            return Vec::new();
+        }
+        match ndn_packet::Data::decode(newest.raw().clone()) {
+            Ok(newest) => versions.push(newest),
+            Err(_) => return Vec::new(),
+        }
+        ndn_cert::shortest_lineage(&versions)
+            .into_iter()
+            .map(|data| data.raw().clone())
+            .collect()
     }
 }
 
@@ -693,7 +703,7 @@ impl Host for DaemonHost {
         match ndn_cert::read_stored_context(&self.pib_root, &self.namespace) {
             Ok(Some((ctx, data))) => Some(Anchor {
                 context: data.raw().clone(),
-                lineage: self.lineage(ctx.version()),
+                lineage: self.lineage(&data, ctx.version()),
             }),
             Ok(None) => None,
             Err(e) => {
