@@ -167,6 +167,16 @@ pub fn trust_event(e: &TrustEvent) -> Option<String> {
             ),
             RenewalFailure::Unknown => format!("renewing {key} failed"),
         },
+        TrustEvent::ContextForgotten {
+            namespace, cause, ..
+        } => match cause.as_str() {
+            "genesis-fork" => format!(
+                "{namespace} was dropped from this device: two first versions of it exist, both \
+                 signed by the key its name comes from. Ask the person, through someone you both \
+                 trust, which is theirs, then follow it again"
+            ),
+            _ => format!("{namespace} was forgotten: follow it again to trust it"),
+        },
         TrustEvent::Unknown => return None,
     };
     Some(finish(&line))
@@ -608,6 +618,18 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
             "{ns} has two first versions, both signed by the key its name comes from (that key \
              stolen or misused){}: nothing of it is trusted here. Ask the person, through \
              someone you both trust, which is theirs",
+            w.paren("error")
+        ),
+        "lineage-too-long" => format!(
+            "the introduction's history of this prefix is longer than this device reads \
+             offline{}: nothing was followed. Follow it by its link on a device that reaches its \
+             devices",
+            w.paren("error")
+        ),
+        "lineage-gap" => format!(
+            "the introduction's history of this prefix has a version missing between its first \
+             version and the one presented{}: nothing was followed. Follow it by its link on a \
+             device that reaches its devices",
             w.paren("error")
         ),
         "forget-own-namespace" => format!(
@@ -2649,6 +2671,16 @@ mod tests {
                 key: "/home/bob/member/phone/KEY/1".into(),
                 state: RenewalFailure::Failed,
                 code: Some("renewal-failed".into()),
+            },
+            TrustEvent::ContextForgotten {
+                namespace: "/home/bob".into(),
+                cause: "forgotten".into(),
+                code: None,
+            },
+            TrustEvent::ContextForgotten {
+                namespace: "/home/bob".into(),
+                cause: "genesis-fork".into(),
+                code: Some("genesis-fork".into()),
             },
         ]
     }
