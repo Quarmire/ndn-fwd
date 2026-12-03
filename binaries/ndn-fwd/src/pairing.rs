@@ -381,6 +381,10 @@ impl ndn_namespace::pair::join::PairLinks for DaemonPairLinks {
             ),
         );
     }
+
+    fn link_fingerprint(&self) -> Option<[u8; 32]> {
+        self.links.key_fingerprint().map(|fp| fp.0)
+    }
 }
 
 /// What a `ndn-fwd pair` line asks.

@@ -707,6 +707,7 @@ mod tests {
             key,
             None,
             None,
+            None,
         )
         .await;
         assert!(matches!(poll, Ok(ApprovalPoll::Pending(_))), "{poll:?}");
