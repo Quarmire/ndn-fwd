@@ -132,7 +132,12 @@ pub(super) struct Joining {
 
 impl Joining {
     pub(super) fn start(cx: &mut Cx<'_>, node: &str, code: &str) -> StepResult<Self> {
-        let log = cx.w.dir.join(format!("{node}-pair.log"));
+        // Each pairing of `node` its own log: logs append, and a run must not read an earlier
+        // run's six digits as its own.
+        let log = (1..)
+            .map(|n| cx.w.dir.join(format!("{node}-pair-{n}.log")))
+            .find(|log| !log.exists())
+            .expect("a free log name");
         let op = cx
             .tool("ndn-fwd")
             .arg("pair")
