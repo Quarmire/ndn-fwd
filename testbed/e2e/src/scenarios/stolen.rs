@@ -1170,7 +1170,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 }
             }
             cx.evidence(&format!("the revocation lists left out: {listed:?}"));
-            let phone = format!("{phone_key}");
+            let phone = phone_key.to_string();
             let mut state = serde_json::Value::Null;
             wait_for(
                 cx,
