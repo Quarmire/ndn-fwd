@@ -2898,6 +2898,7 @@ dependencies = [
  "ndn-radio-hal",
  "ndn-time",
  "ndn-transport",
+ "parking_lot",
  "tokio",
 ]
 
@@ -2949,6 +2950,7 @@ dependencies = [
  "ndn-strategy-cclf",
  "ndn-sync",
  "ndn-transport",
+ "ndr-face",
  "portable-atomic",
  "rustls-pemfile",
  "serde_json",
@@ -3231,6 +3233,7 @@ dependencies = [
  "ndn-radio-hal",
  "ndn-time",
  "ndn-transport",
+ "parking_lot",
  "rusb",
  "tokio",
  "tracing",
@@ -3540,6 +3543,30 @@ dependencies = [
  "bytes",
  "ndn-tlv",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ndr-face"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "libc",
+ "ndn-frame-io",
+ "ndn-radio-drivers",
+ "ndn-transport",
+ "ndr-link",
+ "socket2 0.5.10",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ndr-link"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "ndn-packet",
+ "sha2 0.11.0",
 ]
 
 [[package]]

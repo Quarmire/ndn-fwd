@@ -80,6 +80,8 @@ ndn-rtc-signaling-relay = { path = "../ndn-ext/crates/faces/ndn-rtc-signaling-re
 # capabilities, driven by the medium-shaped cognitive control plane.
 ndn-phy-wifi          = { path = "../ndn-radio/crates/faces/ndn-phy-wifi" }
 ndn-radio-cognition   = { path = "../ndn-radio/crates/faces/ndn-radio-cognition" }
+# The NDR face (Named Data Radio): the NDR link in process, over broadcast radios.
+ndr-face              = { path = "../ndr/ndr-face" }
 ndn-acme              = { path = "crates/ndn-acme" }
 ndn-strategy  = { path = "../ndn-rs/crates/forwarding/ndn-strategy" }
 ndn-security  = { path = "../ndn-rs/crates/security/ndn-security" }

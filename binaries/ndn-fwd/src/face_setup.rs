@@ -515,6 +515,39 @@ async fn run_face_setup_inner(
                     tracing::warn!(target: "face.radio", "radio face support not compiled in (build with --features radio)");
                 }
             }
+            ndn_config::FaceConfig::Ndr(ndr) => {
+                // The NDR link in process: one face over the radios, a monitor interface or the
+                // UDP test group. The engine pairs it with the passthrough link service by kind.
+                #[cfg(feature = "ndr")]
+                {
+                    let id = id_for(face_idx);
+                    let opts = ndr.opts();
+                    let opened = ndr_face::Options::parse(opts.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                        .map_err(Into::into)
+                        .and_then(|o| ndr_face::NdrTransport::open(id, o));
+                    match opened {
+                        Ok(face) => {
+                            engine.add_face_with_persistency(
+                                face,
+                                cancel.child_token(),
+                                ndn_config::boot::CONFIGURED_FACE_PERSISTENCY,
+                            );
+                            tracing::info!(target: "face.ndr", face=%id, "ndr face opened");
+                        }
+                        Err(e) => {
+                            // As for the radio face: a node whose configured medium is not up has
+                            // no purpose, so it stops rather than run without it.
+                            tracing::error!(target: "face.ndr", error=%e, "configured ndr face could not be opened, exiting");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                #[cfg(not(feature = "ndr"))]
+                {
+                    let _ = ndr;
+                    tracing::warn!(target: "face.ndr", "ndr face support not compiled in (build with --features ndr)");
+                }
+            }
         }
     }
 

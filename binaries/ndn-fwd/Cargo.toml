@@ -43,6 +43,9 @@ serial      = ["dep:ndn-face-serial"]
 # `radio-libusb` adds the userspace USB Wi-Fi drivers (RTL8822E/8812AU, Linux).
 radio       = ["dep:ndn-phy-wifi", "dep:ndn-radio-cognition"]
 radio-libusb = ["radio", "ndn-phy-wifi/libusb-backend"]
+# The NDR face: `[[face]] kind = "ndr"`, the NDR link (../ndr) run in process over USB radios, a
+# monitor-mode interface or a UDP test group, with no TAP and no bridge (ndr/docs/ndr-face.md).
+ndr         = ["dep:ndr-face"]
 l2          = ["ndn-face/l2", "ndn-mgmt/l2"]
 # AF_XDP kernel-bypass backend for the Ethernet face (Linux). Selected via
 # `[[face]] kind="ether" io="afxdp" bpf-object="…"`.
@@ -95,6 +98,7 @@ ndn-face        = { workspace = true }
 ndn-face-serial = { workspace = true, optional = true }
 ndn-phy-wifi = { workspace = true, optional = true }
 ndn-radio-cognition   = { workspace = true, optional = true }
+ndr-face = { workspace = true, optional = true }
 ndn-face-websocket = { workspace = true, optional = true }
 ndn-face-shm    = { workspace = true, optional = true }
 ndn-face-bluetooth = { workspace = true, optional = true }

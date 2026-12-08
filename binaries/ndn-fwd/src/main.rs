@@ -298,6 +298,13 @@ async fn main() -> Result<()> {
         builder = builder.with_rate_limit_hook(rate_limit_hook.clone());
     }
 
+    // NDR faces from data records (`add_face_of_kind(FaceKind::Ndr, ..)`); `[[face]] kind = "ndr"`
+    // entries are opened in face setup.
+    #[cfg(feature = "ndr")]
+    {
+        builder = builder.face_factory(Arc::new(ndr_face::NdrFaceFactory));
+    }
+
     let demo_ca_spawn = match demo_ca_artifacts {
         Some((face, spawn)) => {
             builder = builder.face(face);
