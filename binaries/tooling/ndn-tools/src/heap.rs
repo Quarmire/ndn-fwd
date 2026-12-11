@@ -76,8 +76,8 @@
 //!   change of it as `members`.
 //! - `put <space> <path> (text=<value>|hex=<octets>) [--durable]`: write the
 //!   bytes at the path of the space; an empty value (`text=`) removes the path.
-//!   `--durable` returns after a flush that covers the entry (`PutOptions {
-//!   durable: Some(true) }`); without it the default of the layer holds (durable
+//!   `--durable` returns after a flush that covers the entry (`PutOptions::durable`
+//!   `Some(true)`); without it the default of the layer holds (durable
 //!   exactly when the space's sync state holds no other device). Answer
 //!   `{"space","path","id","removed":<bool>}` plus the value as an item shows
 //!   it (`len`, `text`/`hex`/`sha256`).
@@ -781,6 +781,7 @@ async fn run(h: &Hosted, verb: &str, args: &[String]) -> Result<Verb, Fail> {
             let heap = heap_of(&h.node, &space).await?;
             let options = PutOptions {
                 durable: durable.then_some(true),
+                pieces: false,
             };
             let id = heap.put(&path, value.clone(), options).await?;
             let mut ok = json!({
