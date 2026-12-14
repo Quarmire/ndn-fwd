@@ -49,6 +49,10 @@ pub fn item(i: &Item) -> Value {
     m.insert("writer".into(), json!(i.writer.to_string()));
     m.insert("id".into(), id(&i.id));
     value_fields(&i.bytes, &mut m);
+    // More than one head: writers wrote concurrently and this value is the winner, not a merge.
+    if i.heads > 1 {
+        m.insert("heads".into(), json!(i.heads));
+    }
     Value::Object(m)
 }
 
@@ -85,6 +89,7 @@ pub fn kept_change(g: &Got, k: &Kept) -> Value {
         writer: g.author.writer.clone(),
         id: k.id.clone(),
         as_of: k.as_of,
+        heads: k.heads,
     };
     if k.removed {
         json!({"removed": item(&i)})
@@ -680,7 +685,20 @@ mod tests {
             writer: n("/alice/member/phone"),
             id: entry(),
             as_of: None,
+            heads: 1,
         }
+    }
+
+    /// A value read of a path with concurrent heads says how many: the one shown is the
+    /// winner, not a merge. One head says nothing.
+    #[test]
+    fn an_item_says_when_its_path_has_more_than_one_head() {
+        assert!(item(&item_of(b"x")).get("heads").is_none());
+        let concurrent = Item {
+            heads: 2,
+            ..item_of(b"x")
+        };
+        assert_eq!(item(&concurrent)["heads"], 2);
     }
 
     /// An item carries its path, person, writer and id, and the value as
