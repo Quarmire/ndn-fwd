@@ -2,7 +2,8 @@
 //! that reach each linked device, the state of its direct path, its mode,
 //! relay and sleep state, from [`Links::report`] (`ndn-ctl link list` prints
 //! it); `connect`, `disconnect` and `mode` — the link commands of
-//! `ndn-ctl link`.
+//! `ndn-ctl link`; `dial-recovery` — a recovery's first contact with the Hub
+//! endpoints of a kit (only the namespace's RDR prefix routed over it).
 //!
 //! A command answers a [`Detail`] as JSON in the status text (codes
 //! `linking`, `link-released`, `link-mode-set`); a refusal is a
@@ -55,6 +56,13 @@ impl MgmtModule for LinksMgmtModule {
         if verb_name == verb::LIST {
             return MgmtResponse::Dataset(listing(links.report()).encode());
         }
+        if verb_name == verb::DIAL_RECOVERY {
+            return match dial_recovery(links, &params).await {
+                Ok(done) => answer(&done),
+                Err(refusal) => refusal_response(&refusal),
+            }
+            .into();
+        }
         match command(links, verb_name, &params) {
             Ok(done) => answer(&done),
             Err(refusal) => refusal_response(&refusal),
@@ -69,14 +77,20 @@ fn running<'a>(
     verb_name: &[u8],
     links: Option<&'a Arc<Links>>,
 ) -> Result<&'a Arc<Links>, TrustRefusal> {
-    let known = [verb::LIST, verb::CONNECT, verb::DISCONNECT, verb::MODE];
+    let known = [
+        verb::LIST,
+        verb::CONNECT,
+        verb::DISCONNECT,
+        verb::MODE,
+        verb::DIAL_RECOVERY,
+    ];
     if !known.contains(&verb_name) {
         let asked = String::from_utf8_lossy(verb_name);
         return Err(TrustRefusal::new(
             code::LINKS_UNKNOWN_VERB,
             format!(
-                "the links module has no verb {asked:?}; it answers list, connect, disconnect and \
-                 mode"
+                "the links module has no verb {asked:?}; it answers list, connect, disconnect, \
+                 mode and dial-recovery"
             ),
         )
         .with("verb", asked));
@@ -95,6 +109,55 @@ fn answer(done: &Detail) -> ControlResponse {
         Ok(json) => ControlResponse::ok_empty(json),
         Err(e) => ControlResponse::error(status::SERVER_ERROR, format!("encode: {e}")),
     }
+}
+
+/// How long a recovery's first contact with one Hub endpoint may take.
+const RECOVERY_DIAL_WITHIN: Duration = Duration::from_secs(10);
+
+/// `dial-recovery`: link to the endpoint in `uri` as a first contact (a kit's
+/// Hub endpoint: no key to expect, the hello empty) and route only the RDR
+/// prefix of the namespace in `name` over it. Whoever answers is a stranger:
+/// what the recovery fetches there verifies on its own.
+async fn dial_recovery(
+    links: &Arc<Links>,
+    params: &ControlParameters,
+) -> Result<Detail, TrustRefusal> {
+    let missing = || {
+        TrustRefusal::new(
+            code::LINK_ENDPOINT_MISSING,
+            "a recovery dial names the namespace and one Hub endpoint as <ip>:<port>",
+        )
+    };
+    let namespace = params.name.clone().ok_or_else(missing)?;
+    let given = params.uri.as_deref().ok_or_else(missing)?;
+    let endpoint: std::net::SocketAddr = given.parse().map_err(|_| missing().with("uri", given))?;
+    let prefix = ndn_cert::rdr_prefix(&namespace);
+    let key = links
+        .dial_first(
+            namespace.clone(),
+            endpoint,
+            RECOVERY_DIAL_WITHIN,
+            vec![prefix],
+        )
+        .await
+        .map_err(|e| {
+            TrustRefusal::new(
+                code::LINK_DIAL_FAILED,
+                format!(
+                    "the Hub endpoint {endpoint} of {namespace} did not link ({}); try again \
+                     once it is reachable, or recover from the file kit",
+                    e.text
+                ),
+            )
+            .with("endpoint", endpoint)
+            .with("namespace", &namespace)
+        })?;
+    Ok(Detail::new(
+        link_code::LINKING,
+        format!("linked to {endpoint} for the newest version of {namespace}"),
+    )
+    .with("endpoint", endpoint)
+    .with("key", key))
 }
 
 /// `connect`, `disconnect` or `mode` on the link the parameters label.

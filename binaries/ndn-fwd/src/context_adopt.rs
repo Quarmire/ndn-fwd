@@ -312,6 +312,19 @@ impl ndn_mgmt::TrustAdminMgmtBackend for TrustAdmin {
         crate::context_refresh::apply_update(self, context_data).await
     }
 
+    async fn forget_context(
+        &self,
+        namespace: ndn_packet::Name,
+    ) -> Result<ndn_mgmt::ContextForgottenInfo, ndn_mgmt::TrustRefusal> {
+        // This daemon keeps no data-layer spaces: none lists the namespace.
+        let forgotten = ndn_namespace::keep::forget(&self.ns, &namespace, &[]).await?;
+        Ok(ndn_mgmt::ContextForgottenInfo {
+            namespace: forgotten.namespace.to_string(),
+            version: forgotten.version,
+            leftover: forgotten.leftover,
+        })
+    }
+
     async fn renew(&self) -> Result<Vec<ndn_mgmt::RenewalInfo>, ndn_mgmt::TrustRefusal> {
         crate::renewal::renew_now(self).await
     }
