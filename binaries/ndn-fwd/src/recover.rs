@@ -16,9 +16,11 @@
 //!    withheld cannot take the namespace back). Recovering from an older
 //!    version than the namespace serves would fork it, so a failed refresh
 //!    stops here. When nothing answers at all, `--from-held` recovers from
-//!    the version held (the operator vouches that no newer one exists) or,
-//!    holding none, from a file kit's own copy (compromised, keeping
-//!    nothing). A version that answers and is refused still stops it
+//!    the version held (the operator vouches that no newer one exists);
+//!    holding none, `--kit-copy <version>` recovers from a file kit's own
+//!    copy at exactly that version — the one the refusal named with the
+//!    date written in the file (compromised, keeping nothing). A version
+//!    that answers and is refused still stops it
 //!    ([`ndn_namespace::admin::newest_of`]). `--from held` refuses a device
 //!    holding none.
 //! 2. **The kit.** Its key must be a recovery anchor of that version (and
@@ -208,6 +210,27 @@ fn refused(e: RootError) -> anyhow::Error {
             newest_detail(&e)
         );
     }
+    if e.is(code::NEWEST_UNCONFIRMED)
+        && let Some(v_kit) = e.param("v_kit")
+    {
+        let date = match e.param("written_secs").and_then(|s| s.parse::<u64>().ok()) {
+            Some(secs) => format!(
+                "from {} (as written in the file)",
+                ndn_cert::kit_written_date(secs)
+            ),
+            None => "of an unknown date".to_string(),
+        };
+        let said = match e.param("confirmed") {
+            Some(confirmed) => format!(" (--kit-copy {confirmed} names another version)"),
+            None => String::new(),
+        };
+        return anyhow::anyhow!(
+            "nothing of {namespace} answered. Your kit's copy is {date}, version {v_kit}{said}: \
+             recovering from it means devices you still have must be paired again, and any newer \
+             changes are replaced. To use it, retry with --kit-copy {v_kit}; else connect this \
+             device to your Hub or another of your devices, then retry"
+        );
+    }
     if e.is(code::NEWEST_UNCONFIRMED) {
         return anyhow::anyhow!(
             "{}. Recovering from the held v{held} without knowing it is the newest could fork \
@@ -279,6 +302,40 @@ fn refused(e: RootError) -> anyhow::Error {
     cut_refused(e, "recover")
 }
 
+/// Where the newest version comes from, as `--from`, `--endpoint`,
+/// `--from-held` and `--kit-copy` say.
+fn recover_from(
+    args: &[String],
+    endpoints: Vec<std::net::SocketAddr>,
+) -> Result<recover::RecoverFrom> {
+    let from_held = args.iter().any(|a| a == "--from-held");
+    let kit_copy = flag(args, &["--kit-copy"])
+        .map(|v| {
+            v.parse::<u64>().map_err(|_| {
+                anyhow::anyhow!(
+                    "--kit-copy {v:?} is not a version: give the kit's version the refusal named"
+                )
+            })
+        })
+        .transpose()?;
+    Ok(match flag(args, &["--from"]) {
+        Some("held") if kit_copy.is_some() => bail!(
+            "--kit-copy recovers from the kit's own copy, which a device holding the namespace \
+             never does: drop --from held or --kit-copy"
+        ),
+        Some("held") if endpoints.is_empty() => recover::RecoverFrom::Held,
+        Some("held") => bail!("--from held recovers from what this device holds: drop --endpoint"),
+        Some("network") | None if from_held || kit_copy.is_some() => {
+            recover::RecoverFrom::NetworkElseKit {
+                endpoints,
+                kit_copy,
+            }
+        }
+        Some("network") | None => recover::RecoverFrom::Network { endpoints },
+        Some(other) => bail!("--from {other:?}: use held or network"),
+    })
+}
+
 pub(crate) async fn run(args: &[String]) -> Result<()> {
     let old_root: OldRoot = match flag(args, &["--old-root"]) {
         Some(choice) => choice.parse().map_err(|e: String| anyhow::anyhow!(e))?,
@@ -331,13 +388,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let from = match flag(args, &["--from"]) {
-        Some("held") if endpoints.is_empty() => recover::RecoverFrom::Held,
-        Some("held") => bail!("--from held recovers from what this device holds: drop --endpoint"),
-        Some("network") | None if from_held => recover::RecoverFrom::NetworkElseKit { endpoints },
-        Some("network") | None => recover::RecoverFrom::Network { endpoints },
-        Some(other) => bail!("--from {other:?}: use held or network"),
-    };
+    let from = recover_from(args, endpoints)?;
     let root = crate::root_key::root_store_choice(args)?;
     let daemon = daemon(args)?;
     let done = recover::recover(
@@ -375,8 +426,12 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         revoked,
         cuts: cut_files,
         recertified,
+        old_root: effective,
         ..
     } = done;
+    // What the recovery took the old root to be: a jump or the kit's own
+    // copy makes it compromised whatever was asked.
+    let (asked, old_root) = (old_root, effective);
     let v = &recovered.version;
     let next = v.bump.context.version();
     let settled = recovered.root_version.context.version();
@@ -384,7 +439,13 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     println!("# ndn-fwd recover: this device is the root device of {namespace} now");
     println!("namespace      = {namespace}");
     println!("recovered_with = {} ({kit_format} kit)", v.recovery_key);
-    println!("old_root       = {old_root}");
+    match old_root == asked {
+        true => println!("old_root       = {old_root}"),
+        false => println!(
+            "old_root       = {old_root} (asked {asked}: a version not known to be the newest \
+             may lack a revocation, so the old root and the kits not kept are revoked)"
+        ),
+    }
     match source {
         recover::NewestSource::Network {
             version,
@@ -417,11 +478,11 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             jumped_to,
         } => println!(
             "newest_check   = not confirmed: nothing answered for {namespace}; recovered from the \
-             kit's own copy v{v_kit} (written {}; --from-held), jumped to v{jumped_to}, keeping \
+             kit's own copy v{v_kit} ({}; --kit-copy {v_kit}), jumped to v{jumped_to}, keeping \
              nothing else: pair your devices again",
             written_secs.map_or_else(
-                || "at an unknown time".to_string(),
-                |s| format!("at {s} (Unix seconds)")
+                || "written at an unknown time".to_string(),
+                |s| format!("written {} as the file says", ndn_cert::kit_written_date(s))
             )
         ),
     }
@@ -720,4 +781,69 @@ pub(crate) async fn run_recertify(args: &[String]) -> Result<()> {
     }
     print_keys_to_end(&pib_dir);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(given: &[&str]) -> Vec<String> {
+        given.iter().map(ToString::to_string).collect()
+    }
+
+    /// `--kit-copy <version>` is the person's yes to the kit's own copy at
+    /// that version: it recovers from the network, else from the kit at
+    /// exactly that version; `--from held` beside it, or a non-number, is
+    /// refused.
+    #[test]
+    fn kit_copy_names_the_version_said_yes_to() {
+        assert_eq!(
+            recover_from(&args(&["--kit-copy", "4"]), Vec::new()).unwrap(),
+            recover::RecoverFrom::NetworkElseKit {
+                endpoints: Vec::new(),
+                kit_copy: Some(4),
+            }
+        );
+        assert_eq!(
+            recover_from(&args(&["--from-held"]), Vec::new()).unwrap(),
+            recover::RecoverFrom::NetworkElseKit {
+                endpoints: Vec::new(),
+                kit_copy: None,
+            }
+        );
+        assert_eq!(
+            recover_from(&args(&[]), Vec::new()).unwrap(),
+            recover::RecoverFrom::Network {
+                endpoints: Vec::new()
+            }
+        );
+        for refused in [
+            &["--kit-copy", "four"][..],
+            &["--from", "held", "--kit-copy", "4"],
+        ] {
+            assert!(
+                recover_from(&args(refused), Vec::new()).is_err(),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// Nothing answered and the kit's copy was not said yes to: the CLI
+    /// names the kit's version and the date written in the file (readable,
+    /// not Unix seconds) and how to say yes: `--kit-copy <version>`.
+    #[test]
+    fn unconfirmed_kit_copy_names_its_version_date_and_flag() {
+        let e = RootError::new(code::NEWEST_UNCONFIRMED, "nothing answered")
+            .with("namespace", "/home/bob")
+            .with("v_kit", 4)
+            .with("written_secs", 1_765_800_000);
+        let said = refused(e).to_string();
+        assert!(said.contains("--kit-copy 4"), "{said}");
+        assert!(
+            said.contains(&ndn_cert::kit_written_date(1_765_800_000)),
+            "{said}"
+        );
+        assert!(!said.contains("--from-held"), "{said}");
+        assert!(!said.contains("Unix"), "{said}");
+    }
 }

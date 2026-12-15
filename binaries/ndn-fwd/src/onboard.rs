@@ -167,6 +167,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--recertify-cuts",
     "--from",
     "--endpoint",
+    "--kit-copy",
 ];
 
 /// The arguments one onboarding subcommand takes.
@@ -553,6 +554,7 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
                 "--recertify-cuts",
                 "--from",
                 "--endpoint",
+                "--kit-copy",
             ],
             repeatable: &["--keep-kit", "--cut", "--endpoint"],
             switches: &["--from-held", "--replace-slot"],
@@ -1599,6 +1601,16 @@ mod tests {
             "/b",
         ])
         .expect("a repeatable flag");
+        check(&[
+            "recover",
+            "--old-root",
+            "destroyed",
+            "--kit",
+            "kit.ndnkit",
+            "--kit-copy",
+            "4",
+        ])
+        .expect("the kit's copy said yes to");
         for refused in [
             &[
                 "init",

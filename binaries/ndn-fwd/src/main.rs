@@ -477,7 +477,7 @@ USAGE:
                 [--yubikey-slot 9c] [--yubikey-serial <n>]
                 [--touch-policy always|cached|never] [--replace-slot]
                 [-c <config>] [--pib <dir>] [--from-held]
-                [--from network|held] [--endpoint <ip:port>]...
+                [--from network|held] [--endpoint <ip:port>]... [--kit-copy <version>]
                                           on a replacement device (its daemon
                                           using this PIB): fetch the
                                           namespace's newest version (held:
@@ -518,9 +518,12 @@ USAGE:
                                           --from-held: when no other node
                                           answers for the namespace, recover
                                           from the version held (you vouch
-                                          that no newer one exists), or,
-                                          holding none, from a file kit's own
-                                          copy (compromised, keeping nothing)
+                                          that no newer one exists).
+                                          --kit-copy <version>: holding none,
+                                          when nothing answers, recover from a
+                                          file kit's own copy at that version
+                                          (the refusal names it and its date;
+                                          compromised, keeping nothing)
   ndn-fwd recertify [<cert-file>]... [--yes] [--namespace <ns>] [--pib <dir>]
                 [-c <config>]
                                           on the root device: show the cuts the
