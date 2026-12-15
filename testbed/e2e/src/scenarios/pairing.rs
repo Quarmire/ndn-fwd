@@ -303,14 +303,17 @@ fn ended_refusal(refused: &str, next: &str, reason: &str, want: &str) -> StepRes
 }
 
 /// `node` pairs by `code`: it and the laptop show the same six digits, the
-/// laptop's pending request shows the role asked, the person approves on the
-/// laptop, and `node` holds `<ns>/<role>/<node>`.
+/// laptop's pending request shows the role asked (and, for a node that
+/// listens, `endpoint` among the endpoints it says it takes links at; none
+/// otherwise), the person approves on the laptop, and `node` holds
+/// `<ns>/<role>/<node>`.
 fn pair_and_approve(
     cx: &mut Cx<'_>,
     node: &str,
     code: &str,
     ns: &str,
     role: &str,
+    endpoint: Option<&str>,
 ) -> StepResult<()> {
     let before = cx.certs(node);
     let mut joining = Joining::start(cx, node, code)?;
@@ -340,6 +343,30 @@ fn pair_and_approve(
         ));
     }
     cx.evidence(&format!("laptop's request asks for {asked}"));
+    let endpoints = listed.kv_all("endpoints");
+    match endpoint {
+        Some(at) => {
+            let listed_at = endpoints.iter().any(|e| {
+                let list = e.split('#').next().unwrap_or_default();
+                list.split(',').any(|a| a.trim() == at)
+            });
+            if !listed_at || endpoints.iter().any(|e| e.contains("0.0.0.0")) {
+                return Err(format!(
+                    "the laptop's request does not list {node}'s endpoint {at} (or lists a \
+                     wildcard): {endpoints:?}"
+                ));
+            }
+            cx.evidence(&format!(
+                "laptop's request lists {node} taking links at {at}"
+            ));
+        }
+        None if !endpoints.is_empty() => {
+            return Err(format!(
+                "the laptop lists endpoints for a {role} request: {endpoints:?}"
+            ));
+        }
+        None => {}
+    }
     let approve = cx
         .tool("ndn-fwd")
         .args(["approvals", "approve"])
@@ -647,7 +674,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
          the person approves on the laptop and the phone holds NS/member/phone",
         |cx| {
             cx.concept("pairing: token then approval");
-            pair_and_approve(cx, "phone", &made.code, &ns, "member")
+            pair_and_approve(cx, "phone", &made.code, &ns, "member", None)
         },
     )?;
     sc.step(
@@ -777,10 +804,25 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     sc.step(
+        "a_node_says_where_it_takes_links: the tablet's daemon restarts listening for QUIC links \
+         on every address (0.0.0.0)",
+        |cx| {
+            cx.stop("tablet");
+            let tablet = cx.w.node_mut("tablet");
+            tablet.cfg.quic_dial_only = false;
+            tablet.cfg.quic_listen_any = true;
+            cx.start("tablet")
+        },
+    )?;
+    sc.step(
         "an_open_code_survives_a_ca_restart: the tablet pairs through the relay by the node code \
-         made before the restart; the laptop's request shows node, the person approves and the \
-         tablet holds NS/node/tablet",
-        |cx| pair_and_approve(cx, "tablet", &open.code, &ns, "node"),
+         made before the restart; the laptop's request shows node and the endpoints the tablet \
+         takes links at (its address on the QUIC port, never 0.0.0.0), the person approves and \
+         the tablet holds NS/node/tablet",
+        |cx| {
+            let at = format!("{}:{QUIC_PORT}", cx.w.node("tablet").ip);
+            pair_and_approve(cx, "tablet", &open.code, &ns, "node", Some(&at))
+        },
     )?;
     Ok(())
 }

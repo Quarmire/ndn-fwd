@@ -1338,11 +1338,22 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
                 Line::from(""),
                 Line::from(Span::styled("a approve · n deny… · Esc later", bold())),
             ];
+            // A node's own claim of where it takes links, signed by its request key.
+            let endpoints = !row.endpoints.is_empty();
+            if endpoints {
+                text.insert(
+                    2,
+                    Line::from(format!(
+                        "It says it takes links at {}.",
+                        row.endpoints.join(", ")
+                    )),
+                );
+            }
             let power = words::role_power(&row.role);
             if let Some(power) = power {
                 text.insert(1, Line::from(Span::styled(power, Style::new().fg(WARN))));
             }
-            let height = 17 + u16::from(power.is_some());
+            let height = 17 + u16::from(power.is_some()) + u16::from(endpoints);
             dialog(f, "Approve a device", Text::from(text), width, height);
         }
         Modal::Deny { row, reason } => {

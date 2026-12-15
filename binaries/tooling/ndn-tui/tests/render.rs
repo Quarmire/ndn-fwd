@@ -59,6 +59,7 @@ fn pending() -> PendingApproval {
         reason: String::new(),
         invite_id: String::new(),
         suggested_device: String::new(),
+        endpoints: Vec::new(),
     }
 }
 
@@ -336,6 +337,24 @@ fn the_approval_shows_the_invite_it_used() {
     app.modal = Some(Modal::Approve(pending()));
     let screen = render(&app, 120, 40);
     assert!(screen.contains("It used no invite."), "{screen}");
+}
+
+/// R42: the approval dialog of a node's request shows the endpoints it says it takes links at.
+#[test]
+fn the_approval_shows_where_a_node_takes_links() {
+    let mut app = app();
+    app.modal = Some(Modal::Approve(PendingApproval {
+        role: "node".into(),
+        endpoints: vec!["192.168.1.20:6363".into(), "[2001:db8::1]:6363".into()],
+        ..pending()
+    }));
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("It says it takes links at 192.168.1.20:6363, [2001:db8::1]:6363."),
+        "{screen}"
+    );
+    app.modal = Some(Modal::Approve(pending()));
+    assert!(!render(&app, 120, 40).contains("takes links at"));
 }
 
 #[test]

@@ -151,42 +151,8 @@ async fn list(args: &[String]) -> Result<()> {
     }
     for row in rows {
         println!();
-        println!("request   = {}", row.request_id);
-        println!("code      = {}", row.code);
-        println!("state     = {}", row.state);
-        println!("namespace = {}", row.namespace);
-        if !row.role.is_empty() {
-            println!("device    = {} {:?}", row.role, row.device);
-        }
-        if !row.invite_id.is_empty() {
-            println!("invite    = {}", row.invite_id);
-        }
-        if !row.suggested_device.is_empty() {
-            println!(
-                "suggested = {:?}  # the device name the invite was made for",
-                row.suggested_device
-            );
-        }
-        println!("key       = {}", row.key_name);
-        println!(
-            "created   = {}",
-            ndn_cert::approval::iso_secs(row.created_secs)
-        );
-        let until = ndn_cert::approval::iso_secs(row.expires_secs);
-        if row.state == "pending" {
-            println!("expires   = {until}");
-            println!(
-                "approve   = ndn-fwd approvals approve {}",
-                copyable(&row.code)
-            );
-        } else {
-            println!("kept_until = {until}");
-        }
-        if !row.approver.is_empty() {
-            println!("decided_by = {}", row.approver);
-        }
-        if !row.reason.is_empty() {
-            println!("reason    = {}", row.reason);
+        for line in row_lines(row) {
+            println!("{line}");
         }
     }
     if pending > 0 {
@@ -197,6 +163,57 @@ async fn list(args: &[String]) -> Result<()> {
         println!("# --reason <why>`; the code may be typed with or without its space.");
     }
     Ok(())
+}
+
+/// The lines `approvals list` prints for one request.
+fn row_lines(row: &PendingApproval) -> Vec<String> {
+    let mut out = vec![
+        format!("request   = {}", row.request_id),
+        format!("code      = {}", row.code),
+        format!("state     = {}", row.state),
+        format!("namespace = {}", row.namespace),
+    ];
+    if !row.role.is_empty() {
+        out.push(format!("device    = {} {:?}", row.role, row.device));
+    }
+    if !row.invite_id.is_empty() {
+        out.push(format!("invite    = {}", row.invite_id));
+    }
+    if !row.suggested_device.is_empty() {
+        out.push(format!(
+            "suggested = {:?}  # the device name the invite was made for",
+            row.suggested_device
+        ));
+    }
+    out.push(format!("key       = {}", row.key_name));
+    if !row.endpoints.is_empty() {
+        out.push(format!(
+            "endpoints = {}  # where this node says it takes links (signed by its request key; \
+             not checked to reach it)",
+            row.endpoints.join(", ")
+        ));
+    }
+    out.push(format!(
+        "created   = {}",
+        ndn_cert::approval::iso_secs(row.created_secs)
+    ));
+    let until = ndn_cert::approval::iso_secs(row.expires_secs);
+    if row.state == "pending" {
+        out.push(format!("expires   = {until}"));
+        out.push(format!(
+            "approve   = ndn-fwd approvals approve {}",
+            copyable(&row.code)
+        ));
+    } else {
+        out.push(format!("kept_until = {until}"));
+    }
+    if !row.approver.is_empty() {
+        out.push(format!("decided_by = {}", row.approver));
+    }
+    if !row.reason.is_empty() {
+        out.push(format!("reason    = {}", row.reason));
+    }
+    out
 }
 
 /// The code as one shell word (`482913`): what the `approve` line prints.
@@ -292,5 +309,38 @@ mod tests {
         assert_eq!(decision_target(&["1a2b3c4d"]).as_deref(), Some("1a2b3c4d"));
         assert_eq!(decision_target(&["1a2b", "913"]), None);
         assert_eq!(decision_target(&[]), None);
+    }
+
+    /// R42: a node's request lists the endpoints it takes links at; another's prints none.
+    #[test]
+    fn a_nodes_row_lists_its_endpoints() {
+        let node = PendingApproval {
+            request_id: "99aa".into(),
+            key_name: "/home/bob/node/hub/KEY/k".into(),
+            namespace: "/home/bob".into(),
+            role: "node".into(),
+            device: "hub".into(),
+            code: "482 913".into(),
+            state: "pending".into(),
+            endpoints: vec!["192.168.1.20:6363".into(), "[2001:db8::1]:6363".into()],
+            ..Default::default()
+        };
+        let lines = row_lines(&node);
+        assert!(
+            lines.iter().any(|l| l.starts_with(
+                "endpoints = 192.168.1.20:6363, [2001:db8::1]:6363  # where this node says it \
+                 takes links"
+            )),
+            "{lines:#?}"
+        );
+        let member = PendingApproval {
+            endpoints: Vec::new(),
+            ..node
+        };
+        assert!(
+            !row_lines(&member)
+                .iter()
+                .any(|l| l.starts_with("endpoints"))
+        );
     }
 }

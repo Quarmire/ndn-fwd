@@ -1442,6 +1442,12 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
             "the pairing code's first contact{} did not answer",
             w.paren("contact")
         ),
+        "pair-endpoint-invalid" => format!(
+            "this node would advertise where it takes links{} as an address no other device can \
+             dial, so nothing was asked and the code was not used: fix where its link socket \
+             listens",
+            w.paren("endpoints")
+        ),
         "pair-hint-damaged" => "the pairing record that came back failed its check: it is \
                                 damaged, or it is not from the device that made the code"
             .to_owned(),
