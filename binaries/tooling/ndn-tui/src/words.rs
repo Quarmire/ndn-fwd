@@ -1460,9 +1460,9 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
                                        from a node: nothing was asked and the code was not \
                                        used; pair by a node code"
             .to_owned(),
-        "pair-endpoint-no-namespace" => "that CA belongs to no namespace and records no node's \
-                                         endpoints: nothing was asked; pair with your \
-                                         namespace's own CA"
+        "pair-endpoint-no-namespace" => "that CA belongs to no trusted prefix and records no \
+                                         node's endpoints: nothing was asked; pair with the CA \
+                                         of your own prefix"
             .to_owned(),
         "pair-hint-damaged" => "the pairing record that came back failed its check: it is \
                                 damaged, or it is not from the device that made the code"
