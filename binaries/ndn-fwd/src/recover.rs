@@ -446,6 +446,20 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
              may lack a revocation, so the old root and the kits not kept are revoked)"
         ),
     }
+    let jumped = matches!(
+        source,
+        recover::NewestSource::Network {
+            jumped_to: Some(_),
+            ..
+        } | recover::NewestSource::Kit { .. }
+    );
+    if jumped && !flag_values(args, "--keep-kit").is_empty() {
+        println!(
+            "kept_kits      = none (--keep-kit ignored: the version recovered from may not be the \
+             newest, and a newer one may have revoked the kits named; add them again with \
+             `ndn-fwd recovery-kit create`)"
+        );
+    }
     match source {
         recover::NewestSource::Network {
             version,
