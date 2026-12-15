@@ -347,9 +347,15 @@ async fn update(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let daemon = daemon(args)?;
-    let updated = schema::update(planned, &pib_dir, &daemon, &Secrets { args })
-        .await
-        .map_err(|e| update_refused(e, &namespace, held, &pib_dir))?;
+    let updated = schema::update(
+        planned,
+        ndn_namespace::root::end_keys::Ending::none(),
+        &pib_dir,
+        &daemon,
+        &Secrets { args },
+    )
+    .await
+    .map_err(|e| update_refused(e, &namespace, held, &pib_dir))?;
     let version = updated.version;
     let change = &updated.change;
     println!("# ndn-fwd schema update");
@@ -551,9 +557,15 @@ async fn data_requires_cut(args: &[String]) -> Result<()> {
         }
     }
     let daemon = daemon(args)?;
-    let set = schema::set_data_requires_cut(planned, &pib_dir, &daemon, &Secrets { args })
-        .await
-        .map_err(|e| data_requires_cut_refused(e, &namespace, held, &pib_dir))?;
+    let set = schema::set_data_requires_cut(
+        planned,
+        ndn_namespace::root::end_keys::Ending::none(),
+        &pib_dir,
+        &daemon,
+        &Secrets { args },
+    )
+    .await
+    .map_err(|e| data_requires_cut_refused(e, &namespace, held, &pib_dir))?;
     let version = set.version;
     println!("# ndn-fwd schema data-requires-cut");
     println!("namespace      = {namespace}");
@@ -764,6 +776,7 @@ mod tests {
             None,
             None,
             true,
+            &ndn_cert::KeysToEnd::default(),
         )
         .await
         .unwrap()
@@ -807,6 +820,7 @@ mod tests {
             plan.link.as_ref(),
             plan.relays.as_deref(),
             false,
+            &ndn_cert::KeysToEnd::default(),
         )
         .await
         .unwrap()
@@ -860,6 +874,7 @@ mod tests {
             root.as_ref(),
             &held,
             &[ndn_cert::roles::Role::Guest],
+            &ndn_cert::KeysToEnd::default(),
         )
         .await
         .unwrap()

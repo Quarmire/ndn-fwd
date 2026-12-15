@@ -158,7 +158,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     let held = planned.root.context.version();
     println!("# ndn-fwd end-keys");
     println!("namespace      = {ns}");
-    for (key, file) in &planned.ending {
+    for (key, file) in planned.ending.keys() {
         println!("ending_key     = {}", ending_text(key));
         println!("cut            = {}: {}", key.key, cut_text(&file.cut));
         print_left_out(file);
@@ -191,7 +191,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     }
     let what = format!(
         "Revoke these {} key(s) of {ns}, each with its cut, in one new version",
-        planned.ending.len()
+        planned.ending.keys().len()
     );
     if !confirmed(args, "end-keys", &what)? {
         println!("trust_context  = v{held} (not confirmed; nothing signed)");
@@ -201,7 +201,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     let ended = end_keys::end(planned, &pib_dir, &daemon, &Secrets { args })
         .await
         .map_err(render_before_signing)?;
-    for (key, _) in &ended.ended {
+    for (key, _) in ended.ended.keys() {
         println!("revoked_key    = {}", key.key);
     }
     println!(
@@ -295,6 +295,7 @@ mod tests {
             root.as_ref(),
             &held,
             &[Role::Guest],
+            &ndn_cert::KeysToEnd::default(),
         ))
         .unwrap()
         .expect("a change");

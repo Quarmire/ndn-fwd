@@ -124,6 +124,7 @@ async fn create(args: &[String]) -> Result<()> {
             yubikey,
             replace_slot: args.iter().any(|a| a == "--replace-slot"),
         },
+        ndn_namespace::root::end_keys::Ending::none(),
         &daemon,
         &Secrets { args },
     )
@@ -345,6 +346,7 @@ async fn revoke(args: &[String]) -> Result<()> {
         crate::keeper::process(),
         &key,
         namespace.as_ref(),
+        ndn_namespace::root::end_keys::Ending::none(),
         &daemon,
         &Secrets { args },
     )

@@ -118,9 +118,15 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let daemon = daemon(args)?;
-    let done = root::readmit::readmit(planned, &pib_dir, &daemon, &Secrets { args })
-        .await
-        .map_err(|e| refused(e, &key, &pib_dir, held))?;
+    let done = root::readmit::readmit(
+        planned,
+        root::end_keys::Ending::none(),
+        &pib_dir,
+        &daemon,
+        &Secrets { args },
+    )
+    .await
+    .map_err(|e| refused(e, &key, &pib_dir, held))?;
     let (namespace, version) = (&done.namespace, done.version);
     println!("# ndn-fwd readmit");
     println!("namespace      = {namespace}");

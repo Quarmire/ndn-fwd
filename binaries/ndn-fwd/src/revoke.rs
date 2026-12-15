@@ -385,9 +385,16 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let daemon = daemon(args)?;
-    let revoked = root::revoke::revoke(planned, &name, &pib_dir, &daemon, &Secrets { args })
-        .await
-        .map_err(|e| refused(e, &name, &pib_dir, held))?;
+    let revoked = root::revoke::revoke(
+        planned,
+        &name,
+        root::end_keys::Ending::none(),
+        &pib_dir,
+        &daemon,
+        &Secrets { args },
+    )
+    .await
+    .map_err(|e| refused(e, &name, &pib_dir, held))?;
     let (namespace, version) = (&revoked.namespace, revoked.version);
     println!("# ndn-fwd revoke");
     println!("namespace      = {namespace}");

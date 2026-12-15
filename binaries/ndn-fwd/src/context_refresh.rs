@@ -113,9 +113,14 @@ mod tests {
         let kit = ndn_cert::recovery_anchor(Arc::new(seed.signer(&ns)))
             .await
             .unwrap();
-        let bump = ndn_cert::add_recovery_anchor(root.as_ref(), &node.context_data, &kit)
-            .await
-            .unwrap();
+        let bump = ndn_cert::add_recovery_anchor(
+            root.as_ref(),
+            &node.context_data,
+            &kit,
+            &ndn_cert::KeysToEnd::default(),
+        )
+        .await
+        .unwrap();
         let info = apply_update(&node.admin, bump.data.raw().clone())
             .await
             .unwrap();
@@ -138,9 +143,14 @@ mod tests {
         ))
         .await
         .unwrap();
-        let other = ndn_cert::add_recovery_anchor(root.as_ref(), &node.context_data, &other_kit)
-            .await
-            .unwrap();
+        let other = ndn_cert::add_recovery_anchor(
+            root.as_ref(),
+            &node.context_data,
+            &other_kit,
+            &ndn_cert::KeysToEnd::default(),
+        )
+        .await
+        .unwrap();
         let refused = apply_update(&node.admin, other.data.raw().clone())
             .await
             .unwrap_err();

@@ -19,6 +19,7 @@ use ndn_cert::{
 use ndn_config::ForwarderConfig;
 use ndn_namespace::admin::{HandedOver, NotTaken};
 use ndn_namespace::root::daemon::MgmtDevice;
+use ndn_namespace::root::end_keys::Ending;
 use ndn_namespace::root::init::{InitRequest, RootStoreChoice, YubikeyRoot};
 use ndn_namespace::root::kit::{KitLocation, KitRequest, KitSpec};
 use ndn_namespace::root::recover::{Recertify, RecoverRequest};
@@ -560,7 +561,8 @@ pub async fn run(
                 Some(&namespace),
                 given,
             )?;
-            let done = revoke::revoke(planned, &name, pib, &device, secrets).await?;
+            let done =
+                revoke::revoke(planned, &name, Ending::none(), pib, &device, secrets).await?;
             RootDone::Revoked {
                 namespace: done.namespace.to_string(),
                 version: done.version,
@@ -595,10 +597,10 @@ pub async fn run(
             RootDone::KeysEnded {
                 namespace: done.namespace.to_string(),
                 version: done.version,
-                ended: done.ended.iter().map(|(k, _)| k.key.to_string()).collect(),
-                left_out: done
-                    .ended
-                    .iter()
+                ended: (done.ended.keys().iter())
+                    .map(|(k, _)| k.key.to_string())
+                    .collect(),
+                left_out: (done.ended.keys().iter())
                     .flat_map(|(_, f)| f.left_out.iter().map(Name::to_string))
                     .collect(),
                 without_cut,
@@ -620,6 +622,7 @@ pub async fn run(
                     yubikey: security_key_kit(),
                     replace_slot: false,
                 },
+                Ending::none(),
                 &device,
                 secrets,
             )
@@ -654,6 +657,7 @@ pub async fn run(
                 crate::keeper::process(),
                 &key,
                 Some(&namespace),
+                Ending::none(),
                 &device,
                 secrets,
             )
@@ -684,7 +688,7 @@ pub async fn run(
             let root = schema::root_of(pib, crate::keeper::process(), Some(&namespace))?;
             let stated = stated_policy(config, &namespace)?;
             let planned = schema::plan_update(root, &stated, accept_narrowing)?;
-            let done = schema::update(planned, pib, &device, secrets).await?;
+            let done = schema::update(planned, Ending::none(), pib, &device, secrets).await?;
             let change = &done.change;
             RootDone::SchemaUpdated {
                 namespace: done.namespace.to_string(),
