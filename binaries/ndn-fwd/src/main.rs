@@ -454,6 +454,13 @@ USAGE:
                                           open a kit and confirm its key is a
                                           recovery anchor of the held context;
                                           signs nothing
+  ndn-fwd recovery-kit refresh <kit-file> [--pib <dir>]
+                                          rewrite a kit file's own copy of the
+                                          namespace (up to the newest version
+                                          held), expected fingerprint and Hub
+                                          endpoints; its sealed key is not
+                                          touched, no passphrase asked. Do it
+                                          after a version removes keys
   ndn-fwd recovery-kit revoke <recovery-key-name>
                 [--passphrase-file <path> | --pin-file <path>] [--pib <dir>]
                 [--namespace <prefix>]
@@ -470,10 +477,15 @@ USAGE:
                 [--yubikey-slot 9c] [--yubikey-serial <n>]
                 [--touch-policy always|cached|never] [--replace-slot]
                 [-c <config>] [--pib <dir>] [--from-held]
-                                          on a replacement device whose daemon
-                                          (the one using this PIB) holds the
-                                          namespace's context: fetch its newest
-                                          version, then make this the root
+                [--from network|held] [--endpoint <ip:port>]...
+                                          on a replacement device (its daemon
+                                          using this PIB): fetch the
+                                          namespace's newest version (held:
+                                          refreshed; else adopted over a link
+                                          to each --endpoint, a Hub, or a file
+                                          kit's own, then jumped past by 64;
+                                          --from held: never adopted), then
+                                          make this the root
                                           device — a new root (as init; never
                                           on the kit's token), a new CA key and
                                           admin identity — with a version
@@ -506,7 +518,9 @@ USAGE:
                                           --from-held: when no other node
                                           answers for the namespace, recover
                                           from the version held (you vouch
-                                          that no newer one exists)
+                                          that no newer one exists), or,
+                                          holding none, from a file kit's own
+                                          copy (compromised, keeping nothing)
   ndn-fwd recertify [<cert-file>]... [--yes] [--namespace <ns>] [--pib <dir>]
                 [-c <config>]
                                           on the root device: show the cuts the

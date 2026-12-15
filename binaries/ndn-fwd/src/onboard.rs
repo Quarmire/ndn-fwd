@@ -165,6 +165,8 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--cut",
     "--lost",
     "--recertify-cuts",
+    "--from",
+    "--endpoint",
 ];
 
 /// The arguments one onboarding subcommand takes.
@@ -476,6 +478,16 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
     ),
     (
         "recovery-kit",
+        Some("refresh"),
+        ArgSpec {
+            values: &["--pib", "-c", "--config"],
+            repeatable: &[],
+            switches: &[],
+            positionals: 2,
+        },
+    ),
+    (
+        "recovery-kit",
         Some("revoke"),
         ArgSpec {
             values: &[
@@ -539,8 +551,10 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
                 "--cut",
                 "--lost",
                 "--recertify-cuts",
+                "--from",
+                "--endpoint",
             ],
-            repeatable: &["--keep-kit", "--cut"],
+            repeatable: &["--keep-kit", "--cut", "--endpoint"],
             switches: &["--from-held", "--replace-slot"],
             positionals: 0,
         },

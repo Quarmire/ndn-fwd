@@ -1,4 +1,4 @@
-//! `ndn-fwd recovery-kit create|list|check|revoke`: the recovery kits of a
+//! `ndn-fwd recovery-kit create|list|check|refresh|revoke`: the recovery kits of a
 //! namespace — the CLI over [`ndn_namespace::root::kit`].
 //!
 //! A kit holds a separate **recovery key**, never a copy of the root. On the
@@ -68,13 +68,15 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         Some("create") => create(args).await,
         Some("list") => list(args),
         Some("check") => check(args).await,
+        Some("refresh") => refresh(args),
         Some("revoke") => revoke(args).await,
         other => bail!(
             "unknown `ndn-fwd recovery-kit` command {other:?}; usage: ndn-fwd recovery-kit \
              create --format words|file|yubikey [--out <path>] [--namespace <prefix>] | list \
              [--namespace <prefix>] | check words|yubikey|<kit-file> [--namespace <prefix>] | \
-             revoke <recovery-key-name> [--namespace <prefix>] (each takes --pib <dir> or -c \
-             <config>; --namespace names the trusted prefix when the PIB holds several roots)"
+             refresh <kit-file> | revoke <recovery-key-name> [--namespace <prefix>] (each takes \
+             --pib <dir> or -c <config>; --namespace names the trusted prefix when the PIB holds \
+             several roots)"
         ),
     }
 }
@@ -200,6 +202,14 @@ async fn create(args: &[String]) -> Result<()> {
             for (i, word) in words.split(' ').enumerate() {
                 println!("  {:>2}. {word}", i + 1);
             }
+            println!(
+                "# The words do not name what they recover. Keep this namespace line with them"
+            );
+            println!(
+                "# (it is not secret): a recovery on a device that holds nothing of {namespace}"
+            );
+            println!("# needs it (`ndn-fwd recover --kit words --namespace <line>`).");
+            println!("namespace_line = {namespace}");
         }
         KitFormat::File => {
             let out = out.as_ref().expect("a file kit has --out");
@@ -207,11 +217,16 @@ async fn create(args: &[String]) -> Result<()> {
                 "# The kit is {} (owner-only): the recovery key sealed by your kit",
                 out.display()
             );
+            println!("# passphrase, with the namespace, its expected fingerprint, a copy of the");
             println!(
-                "# passphrase, with the namespace and its expected fingerprint. Keep it offline"
+                "# namespace and your Hub's endpoints. Keep it offline and the passphrase apart"
             );
             println!(
-                "# and the passphrase apart from it; without the passphrase it opens nothing."
+                "# from it; without the passphrase it opens nothing. After a version removes a"
+            );
+            println!(
+                "# key, refresh it: ndn-fwd recovery-kit refresh {}",
+                out.display()
             );
         }
         KitFormat::Yubikey => {
@@ -292,6 +307,43 @@ async fn check(args: &[String]) -> Result<()> {
         "ok             = the kit opens, and its key is a recovery anchor of the held trust \
          context v{} (nothing was signed)",
         checked.version
+    );
+    Ok(())
+}
+
+/// `refresh <kit-file>`: rewrite the kit file's own copy of the namespace
+/// (its lineage up to the newest version this PIB holds), expected
+/// fingerprint and Hub endpoints, never its sealed key: no passphrase is
+/// asked ([`ndn_cert::refresh_file_kit`]). What the root device's host is
+/// prompted to do after a version that removes keys (`kit-refresh-due`).
+fn refresh(args: &[String]) -> Result<()> {
+    let positional = positionals(args);
+    let path = positional
+        .get(1)
+        .context("recovery-kit refresh needs the path of a kit file")?;
+    let pib_dir = pib_dir(args)?;
+    let refreshed = ndn_cert::refresh_file_kit(Path::new(path), &pib_dir)
+        .map_err(|e| render(RootError::from(e)))?;
+    println!("# ndn-fwd recovery-kit refresh");
+    println!("namespace      = {}", refreshed.namespace);
+    match refreshed.v_kit {
+        Some(v) => println!("kit_copy       = v{v} (recovers alone up to this version)"),
+        None => println!(
+            "kit_copy       = none: the namespace's lineage is over what a kit carries; the kit \
+             recovers from the network only"
+        ),
+    }
+    let endpoints: Vec<String> = refreshed
+        .endpoints
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    println!(
+        "hub_endpoints  = {}",
+        match endpoints.is_empty() {
+            true => "none".to_string(),
+            false => endpoints.join(", "),
+        }
     );
     Ok(())
 }

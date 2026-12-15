@@ -8,13 +8,19 @@
 //!
 //! 1. **The newest version, by name.** The daemon refreshes the context it
 //!    holds (RDR, under the continuity rule — the same as `ndn-fwd context
-//!    refresh`); a device holding none adopts it first from a file kit's
-//!    expected fingerprint. Recovering from an older version than the
-//!    namespace serves would fork it, so a failed refresh stops here. When
-//!    nothing answers at all (the lost root device was the only other node
-//!    reachable), `--from-held` recovers from the version held: the
-//!    operator vouches that no newer one exists. A version that answers and
-//!    is refused still stops it ([`ndn_namespace::admin::fetch_newest`]).
+//!    refresh`); a device holding none (`--from network`, the default)
+//!    adopts it first, over a link to each `--endpoint <ip:port>` (the
+//!    person's Hub; none given: a file kit's own `Endpoints`), the namespace
+//!    by its self-certifying name or a file kit's expected fingerprint; a
+//!    version adopted that way is jumped past by 64 (a version the Hub
+//!    withheld cannot take the namespace back). Recovering from an older
+//!    version than the namespace serves would fork it, so a failed refresh
+//!    stops here. When nothing answers at all, `--from-held` recovers from
+//!    the version held (the operator vouches that no newer one exists) or,
+//!    holding none, from a file kit's own copy (compromised, keeping
+//!    nothing). A version that answers and is refused still stops it
+//!    ([`ndn_namespace::admin::newest_of`]). `--from held` refuses a device
+//!    holding none.
 //! 2. **The kit.** Its key must be a recovery anchor of that version (and
 //!    the version must verify under its own anchors), else nothing is
 //!    signed. A mistyped word list is refused by its checksum. A YubiKey
@@ -316,6 +322,22 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         }
     };
     let recertify = recertify_choice(args)?;
+    let from_held = args.iter().any(|a| a == "--from-held");
+    let endpoints = flag_values(args, "--endpoint")
+        .into_iter()
+        .map(|e| {
+            e.parse::<std::net::SocketAddr>().map_err(|_| {
+                anyhow::anyhow!("--endpoint {e:?} is not <ip>:<port> (a Hub's link address)")
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let from = match flag(args, &["--from"]) {
+        Some("held") if endpoints.is_empty() => recover::RecoverFrom::Held,
+        Some("held") => bail!("--from held recovers from what this device holds: drop --endpoint"),
+        Some("network") | None if from_held => recover::RecoverFrom::NetworkElseKit { endpoints },
+        Some("network") | None => recover::RecoverFrom::Network { endpoints },
+        Some(other) => bail!("--from {other:?}: use held or network"),
+    };
     let root = crate::root_key::root_store_choice(args)?;
     let daemon = daemon(args)?;
     let done = recover::recover(
@@ -327,7 +349,8 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             old_root,
             kept_kits,
             cuts,
-            from_held: args.iter().any(|a| a == "--from-held"),
+            from,
+            from_held,
             root,
             recertify,
             keeper: crate::keeper::process(),
@@ -342,7 +365,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     let links = done.anchor_links();
     let recover::Recovered {
         namespace,
-        confirmed,
+        source,
         recovered,
         handed,
         root_handed,
@@ -362,12 +385,45 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     println!("namespace      = {namespace}");
     println!("recovered_with = {} ({kit_format} kit)", v.recovery_key);
     println!("old_root       = {old_root}");
-    if !confirmed {
-        println!(
+    match source {
+        recover::NewestSource::Network {
+            version,
+            via,
+            jumped_to,
+        } => {
+            let via = match via.is_empty() {
+                true => "this device's routes".to_string(),
+                false => via
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            println!("newest_check   = v{version} answered over {via}");
+            if let Some(jumped_to) = jumped_to {
+                println!(
+                    "jumped_to      = v{jumped_to} (the newest came from the Hub alone: a holder of \
+                     a version it withheld cannot take theirs over this one)"
+                );
+            }
+        }
+        recover::NewestSource::Vouched { version } => println!(
             "newest_check   = not confirmed: nothing answered for {namespace}; recovered from the \
-             held v{} (--from-held)",
-            recovered.previous_version
-        );
+             held v{version} (--from-held)"
+        ),
+        recover::NewestSource::Kit {
+            v_kit,
+            written_secs,
+            jumped_to,
+        } => println!(
+            "newest_check   = not confirmed: nothing answered for {namespace}; recovered from the \
+             kit's own copy v{v_kit} (written {}; --from-held), jumped to v{jumped_to}, keeping \
+             nothing else: pair your devices again",
+            written_secs.map_or_else(
+                || "at an unknown time".to_string(),
+                |s| format!("at {s} (Unix seconds)")
+            )
+        ),
     }
     println!(
         "trust_context  = v{} -> v{next} (signed by the recovery key; {})",
