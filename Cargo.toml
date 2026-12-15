@@ -101,6 +101,7 @@ ndn-routing    = { path = "../ndn-ext/crates/routing/ndn-routing" }
 ndn-sync      = { path = "../ndn-rs/crates/protocols/ndn-sync" }
 ndn-heap      = { path = "../ndn-rs/crates/app/ndn-heap" }
 ndn-invite    = { path = "../ndn-rs/crates/app/ndn-invite" }
+ndn-pair-code = { path = "../ndn-rs/crates/security/ndn-pair-code" }
 ndn-cert     = { path = "../ndn-rs/crates/security/ndn-cert" }
 ndn-identity = { path = "../ndn-rs/crates/security/ndn-identity" }
 ndn-namespace = { path = "../ndn-rs/crates/security/ndn-namespace" }

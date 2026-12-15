@@ -389,7 +389,7 @@ impl Drop for IntroTransit {
     }
 }
 
-/// Carry `ndn_invite::introduction_prefixes(inviter)` in transit over
+/// Carry `ndn_pair_code::introduction_prefixes(inviter)` in transit over
 /// `marks`: both prefixes, or none (one that is refused takes the other back
 /// and says why).
 pub async fn carry_introduction(
@@ -400,7 +400,7 @@ pub async fn carry_introduction(
         marks: Arc::clone(marks),
         held: Vec::new(),
     };
-    for prefix in ndn_invite::introduction_prefixes(inviter) {
+    for prefix in ndn_pair_code::introduction_prefixes(inviter) {
         // Held before the daemon is asked: a cancel that lands while the
         // request is in flight (the daemon may already have taken the mark)
         // finds the prefix in `held` and takes it back. A refusal means
@@ -851,7 +851,7 @@ mod tests {
         let marks: Arc<dyn Marks> = fake.clone();
 
         let transit = carry_introduction(&marks, &inviter).await.expect("carried");
-        let prefixes = ndn_invite::introduction_prefixes(&inviter);
+        let prefixes = ndn_pair_code::introduction_prefixes(&inviter);
         assert_eq!(transit.held, prefixes);
         assert_eq!(
             fake.asked(),
@@ -881,7 +881,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_prefix_leaves_no_mark_behind() {
         let inviter = n("/alice/member/laptop");
-        let [intro, hint] = ndn_invite::introduction_prefixes(&inviter);
+        let [intro, hint] = ndn_pair_code::introduction_prefixes(&inviter);
         let fake = Arc::new(FakeMarks {
             refuse: Some(hint.clone()),
             ..FakeMarks::default()
@@ -902,7 +902,7 @@ mod tests {
     #[tokio::test]
     async fn the_marks_are_held_for_the_length_of_the_join() {
         let inviter = n("/alice/member/laptop");
-        let prefixes = ndn_invite::introduction_prefixes(&inviter);
+        let prefixes = ndn_pair_code::introduction_prefixes(&inviter);
         let fake = Arc::new(FakeMarks::default());
         let marks: Arc<dyn Marks> = fake.clone();
 
@@ -962,7 +962,7 @@ mod tests {
     #[tokio::test]
     async fn a_cancel_while_the_second_mark_is_in_flight_leaves_no_mark() {
         let inviter = n("/alice/member/laptop");
-        let [intro, hint] = ndn_invite::introduction_prefixes(&inviter);
+        let [intro, hint] = ndn_pair_code::introduction_prefixes(&inviter);
         let fake = Arc::new(FakeMarks::stalling(&hint, true));
         let marks: Arc<dyn Marks> = fake.clone();
         let cancelled = tokio::time::timeout(
@@ -983,7 +983,7 @@ mod tests {
     #[tokio::test]
     async fn a_cancel_while_ending_leaves_no_mark() {
         let inviter = n("/alice/member/laptop");
-        let [intro, hint] = ndn_invite::introduction_prefixes(&inviter);
+        let [intro, hint] = ndn_pair_code::introduction_prefixes(&inviter);
         let fake = Arc::new(FakeMarks::stalling(&intro, false));
         let marks: Arc<dyn Marks> = fake.clone();
         let transit = carry_introduction(&marks, &inviter).await.expect("carried");

@@ -184,7 +184,7 @@
 //!   yet complete (the listing, the epoch key or the admitting entry still on
 //!   its way) is `retry-later` and the same line may be sent again. While it
 //!   dials, the host carries the inviter's introduction prefixes
-//!   (`ndn_invite::introduction_prefixes`: `<D>/32=intro` and `<D>/32=hint`) in
+//!   (`ndn_pair_code::introduction_prefixes`: `<D>/32=intro` and `<D>/32=hint`) in
 //!   transit on the daemon (`security/transit`), unvalidated, until the dial
 //!   ends. The other writers a space's members list, whose self-certifying
 //!   namespaces this device's daemon does not hold, are adopted by name for the

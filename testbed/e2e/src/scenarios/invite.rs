@@ -81,7 +81,7 @@ use crate::scenarios::*;
 use crate::step::{Abort, Cx, Scenario, StepResult};
 use crate::world::{NodeCfg, QUIC_PORT, addr, now_unix};
 use bip39::Language;
-use ndn_invite::{ShortCode, ShortError};
+use ndn_pair_code::{ShortCode, ShortError};
 use serde_json::Value;
 
 const NAMESPACES: People = People {

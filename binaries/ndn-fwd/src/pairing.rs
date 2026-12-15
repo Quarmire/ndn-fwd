@@ -54,7 +54,7 @@ pub(crate) struct Pairings {
 impl Pairings {
     /// This device's link hint (its key and the addresses it listens on),
     /// for a code made with no relay advertised.
-    pub(crate) fn own_hint(&self) -> Option<ndn_invite::LinkHint> {
+    pub(crate) fn own_hint(&self) -> Option<ndn_pair_code::LinkHint> {
         #[cfg(feature = "quic")]
         {
             self.links
@@ -154,7 +154,7 @@ pub(crate) async fn make(
     ca: Option<&Name>,
     request: &PairCodeRequest,
     operator: &str,
-    own: Option<ndn_invite::LinkHint>,
+    own: Option<ndn_pair_code::LinkHint>,
 ) -> Result<MadePairCode, TrustRefusal> {
     let target = select(cas, ca)?;
     let role = request
@@ -205,7 +205,7 @@ pub(crate) async fn pair(
     let read = ndn_namespace::pair::join::read_code(&request.code)?;
     #[cfg(feature = "quic")]
     if let Some(links) = admin.pairing.links.clone() {
-        let hint = ndn_invite::hint_prefix(&read.code.device);
+        let hint = ndn_pair_code::hint_prefix(&read.code.device);
         return join_over(admin, links, request, hint).await;
     }
     #[cfg(not(feature = "quic"))]
@@ -855,12 +855,12 @@ mod tests {
             device: None,
         };
         // An introduction code: a device name, a contact, the words.
-        let contact = ndn_invite::Contact::Address("10.200.0.3:6367".parse().unwrap());
-        let intro = ndn_invite::ShortCode {
+        let contact = ndn_pair_code::Contact::Address("10.200.0.3:6367".parse().unwrap());
+        let intro = ndn_pair_code::ShortCode {
             device: "/ia/admin/alice".parse().unwrap(),
             contact: Some(contact.clone()),
-            secret: [7; ndn_invite::SECRET_LEN],
-            fingerprint: vec![1; ndn_invite::SHORT_FINGERPRINT_LEN],
+            secret: [7; ndn_pair_code::SECRET_LEN],
+            fingerprint: vec![1; ndn_pair_code::SHORT_FINGERPRINT_LEN],
         }
         .encode()
         .unwrap();
@@ -879,7 +879,7 @@ mod tests {
         let pairing = ndn_namespace::pair::pairing_code(
             "/home/bob/CA".parse().unwrap(),
             contact,
-            [7; ndn_invite::SECRET_LEN],
+            [7; ndn_pair_code::SECRET_LEN],
             &[1; 32],
         )
         .encode()
@@ -890,11 +890,11 @@ mod tests {
     }
 
     /// This device's link hint with the one host address `addr`.
-    fn own_hint_at(addr: std::net::SocketAddr) -> ndn_invite::LinkHint {
-        ndn_invite::LinkHint {
+    fn own_hint_at(addr: std::net::SocketAddr) -> ndn_pair_code::LinkHint {
+        ndn_pair_code::LinkHint {
             key: [9; 32],
-            candidates: vec![ndn_invite::HintCandidate {
-                kind: ndn_invite::HintKind::Host,
+            candidates: vec![ndn_pair_code::HintCandidate {
+                kind: ndn_pair_code::HintKind::Host,
                 addr,
             }],
         }

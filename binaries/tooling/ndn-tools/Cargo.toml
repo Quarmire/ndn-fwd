@@ -82,6 +82,7 @@ ndn-keychain   = { workspace = true, optional = true }
 ndn-sync       = { workspace = true }
 ndn-heap       = { workspace = true }
 ndn-invite     = { workspace = true }
+ndn-pair-code  = { workspace = true }
 ndn-trust-envelope = { workspace = true }
 ndn-config     = { workspace = true }
 ndn-transport  = { workspace = true }

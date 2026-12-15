@@ -48,8 +48,10 @@ ndn-namespace = { workspace = true }
 # (`ndn_heap::wire::Entry`): ciphertext beside its epoch, no path.
 bytes      = { workspace = true }
 ndn-heap   = { workspace = true, features = ["adversary"] }
-# The `invite` scenario parses and mistypes the short code it was offered.
+# The `invite` scenario parses and mistypes the short code it was offered
+# (`ndn-pair-code`), and reads the offer policy's try cap (`ndn-invite`).
 ndn-invite = { workspace = true }
+ndn-pair-code = { workspace = true }
 # The `folder` scenario compares a large value read back with what was put,
 # by its SHA-256 (`ndn-heap` shows large values by length and digest).
 sha2       = { workspace = true }
