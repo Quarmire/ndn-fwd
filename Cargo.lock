@@ -3640,6 +3640,7 @@ dependencies = [
  "ndn-ipc",
  "ndn-mgmt-wire",
  "ndn-packet",
+ "ndn-refusal",
  "ndn-security",
  "ndn-store",
  "ndn-strategy",
@@ -3851,6 +3852,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndn-refusal"
+version = "0.1.0"
+
+[[package]]
 name = "ndn-routing"
 version = "0.1.0"
 dependencies = [
@@ -3923,6 +3928,7 @@ dependencies = [
  "libc",
  "ndn-crypto-core",
  "ndn-packet",
+ "ndn-refusal",
  "ndn-tlv",
  "p256",
  "pbkdf2",
