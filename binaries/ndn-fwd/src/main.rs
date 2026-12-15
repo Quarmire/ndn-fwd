@@ -1188,6 +1188,21 @@ async fn main() -> Result<()> {
         builder = builder.install(std::sync::Arc::new(installer), &mut post_build);
     }
 
+    // Bound before anything starts, so a socket the forwarder cannot serve
+    // stops it before it has tasks to shut down. Peers that connect early
+    // wait in the backlog until the listener runs.
+    let face_listener = ndn_face::local::IpcListener::bind(&fwd_config.management.face_socket)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "cannot bind the face socket {}: {e}; stop the listener serving it, free \
+                 the path or set [management] face_socket to a path this user may create",
+                fwd_config.management.face_socket
+            )
+        })?
+        .with_program_peers(ndn_face::local::ProgramPeers::new(
+            &fwd_config.security.program_groups,
+        ));
+
     let (engine, shutdown) = builder.build().await?;
 
     // CCLF: advertise this node's network-layer presence so neighbors count it
@@ -1677,17 +1692,6 @@ async fn main() -> Result<()> {
         );
     }
 
-    // Bound here, so a socket the forwarder cannot serve stops it starting.
-    let face_listener = ndn_face::local::IpcListener::bind(&face_socket)
-        .map_err(|e| {
-            anyhow::anyhow!(
-                "cannot bind the face socket {face_socket}: {e}; free the path or set \
-                 [management] face_socket to a path this user may create"
-            )
-        })?
-        .with_program_peers(ndn_face::local::ProgramPeers::new(
-            &fwd_config.security.program_groups,
-        ));
     let ndn_listener_task = tokio::spawn(mgmt_ndn::run_face_listener(
         face_listener,
         engine.clone(),
