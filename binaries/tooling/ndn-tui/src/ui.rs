@@ -2006,6 +2006,25 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
                 14,
             );
         }
+        Modal::RecoverKitCopy {
+            v_kit,
+            written_secs,
+            ..
+        } => {
+            let text = vec![
+                Line::from(crate::words::kit_copy_line(*v_kit, *written_secs)),
+                Line::from(""),
+                Line::from(
+                    "Or connect this device to your Hub or another of your devices, then try again.",
+                ),
+                Line::from(""),
+                Line::from(Span::styled(
+                    format!("y use the kit's copy (version {v_kit}) · Esc cancel"),
+                    bold(),
+                )),
+            ];
+            dialog(f, "Use your kit's copy?", Text::from(text), width, 12);
+        }
         Modal::Started(started) => draw_started(f, app, started),
         Modal::Secret(s) => {
             let mut text = vec![

@@ -124,9 +124,11 @@ pub enum RootOp {
         /// are revoked (else they stay trusted).
         compromised: bool,
         /// Nothing answers: the person vouches that no newer version than
-        /// the one held exists (holding none: recover from a file kit's own
-        /// copy).
+        /// the one held exists.
         from_held: bool,
+        /// Holding none and nothing answers: the kit's own copy, at the
+        /// version the person said yes to.
+        kit_copy: Option<u64>,
         store: RootStoreKind,
     },
     /// Remove a device: revoke the keys `name` designates (a device
@@ -473,6 +475,7 @@ pub async fn run(
             device: name,
             compromised,
             from_held,
+            kit_copy,
             store,
         } => {
             let done = recover::recover(
@@ -489,9 +492,10 @@ pub async fn run(
                     kept_kits: Vec::new(),
                     cuts: Vec::new(),
                     // The device's routes, and a file kit's own Endpoints.
-                    from: match from_held {
+                    from: match from_held || kit_copy.is_some() {
                         true => recover::RecoverFrom::NetworkElseKit {
                             endpoints: Vec::new(),
+                            kit_copy,
                         },
                         false => recover::RecoverFrom::Network {
                             endpoints: Vec::new(),
@@ -512,6 +516,9 @@ pub async fn run(
             .await?;
             let r = &done.recovered;
             let ctx = &r.version.bump.context;
+            // What the recovery took the old root to be: a jump or the kit's
+            // own copy makes it compromised whatever was asked.
+            let compromised = done.old_root == OldRoot::Compromised;
             let cut_keys = match compromised {
                 true => ctx
                     .revocation_cuts()

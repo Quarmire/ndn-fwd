@@ -651,6 +651,51 @@ async fn a_prefix_named_after_its_own_key_is_shared_by_its_name_alone() {
     }
 }
 
+/// A recovery from a file kit that nothing answered: the kit's own copy is
+/// offered in its own dialog — its date as written in the file and its
+/// version, the devices to pair again and the newer changes replaced — and
+/// a yes recovers at exactly that version (`kit_copy`); the held-version
+/// dialog is not the one shown.
+#[test]
+fn nothing_answering_offers_the_kits_copy_at_its_version_and_date() {
+    let mut app = app();
+    app.handle(Msg::Key(Key::Char('r')));
+    let Some(Modal::Recover(form)) = &mut app.modal else {
+        panic!("no recover form: {:?}", app.modal)
+    };
+    form.kit = 1;
+    form.file.text = "/tmp/bob.ndnkit".into();
+    match app.handle(Msg::Key(Key::Enter)).as_slice() {
+        [Effect::Run(Command::Root(RootOp::Recover { .. }))] => {}
+        other => panic!("not recovering: {other:?}"),
+    }
+    let written = 1_765_800_000;
+    let refusal = ndn_cert::report::TrustRefusal::new(
+        ndn_cert::report::code::NEWEST_UNCONFIRMED,
+        "nothing of the namespace answered",
+    )
+    .with("namespace", "/home/bob")
+    .with("v_kit", 4)
+    .with("written_secs", written);
+    app.handle(Msg::Done(Box::new(ndn_tui::app::Outcome::Root(Err(
+        ndn_tui::daemon::Failure::Refused(refusal),
+    )))));
+    let screen = render(&app, 200, 40);
+    assert!(screen.contains("Nothing answered."), "{screen}");
+    assert!(
+        screen.contains(&ndn_cert::kit_written_date(written)),
+        "{screen}"
+    );
+    assert!(screen.contains("(version 4)"), "{screen}");
+    assert!(!screen.contains("version held here"), "{screen}");
+    match app.handle(Msg::Key(Key::Char('y'))).as_slice() {
+        [Effect::Run(Command::Root(op))] => {
+            assert!(format!("{op:?}").contains("kit_copy: Some(4)"), "{op:?}")
+        }
+        other => panic!("not recovering from the kit's copy: {other:?}"),
+    }
+}
+
 /// The line of `screen` naming `who`, and its index.
 fn line_of<'a>(screen: &'a str, who: &str) -> (usize, &'a str) {
     screen

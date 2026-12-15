@@ -335,6 +335,7 @@ impl RecoverForm {
             device,
             compromised: self.compromised,
             from_held,
+            kit_copy: None,
             store: NEW_ROOT_STORES[self.store],
         })
     }
@@ -575,6 +576,14 @@ pub enum Modal {
     RecoverUnconfirmed {
         op: RootOp,
         failure: Failure,
+    },
+    /// A recovery holding nothing stopped because nothing answered: the
+    /// person may say yes to the kit's own copy, at `v_kit`.
+    RecoverKitCopy {
+        op: RootOp,
+        v_kit: u64,
+        /// When the kit file says it was written (Unix seconds).
+        written_secs: Option<u64>,
     },
     Started(Started),
     Secret(SecretDialog),
@@ -846,7 +855,17 @@ impl App {
                         .is_some_and(|r| r.is(ndn_cert::report::code::NEWEST_UNCONFIRMED)) =>
             {
                 let op = self.recovering.take().expect("a recovery under way");
-                self.modal = Some(Modal::RecoverUnconfirmed { op, failure: f });
+                let refusal = f.refusal().expect("a refusal");
+                // The kit's own copy, named with its version and date: its
+                // own question, not the held version's.
+                self.modal = Some(match refusal.param("v_kit").and_then(|v| v.parse().ok()) {
+                    Some(v_kit) => Modal::RecoverKitCopy {
+                        op,
+                        v_kit,
+                        written_secs: refusal.param("written_secs").and_then(|s| s.parse().ok()),
+                    },
+                    None => Modal::RecoverUnconfirmed { op, failure: f },
+                });
                 Vec::new()
             }
             Outcome::InviteMade(Err(f))
@@ -986,8 +1005,8 @@ impl App {
                     } => lines.push(format!(
                         "No device answered: recovered from the kit's own copy (version {v_kit}{}), jumped to version {jumped_to}, keeping nothing else. Pair your devices again.",
                         written_secs.map_or_else(String::new, |s| format!(
-                            ", written {}",
-                            crate::ui::relative(s)
+                            ", from {}",
+                            ndn_cert::kit_written_date(s)
                         ))
                     )),
                 }
@@ -2189,34 +2208,44 @@ impl App {
                     }
                 }
             }
-            Modal::RecoverUnconfirmed { op, failure } => match (key, op) {
-                (
-                    Key::Char('h'),
-                    RootOp::Recover {
-                        namespace,
-                        kit,
-                        device,
-                        compromised,
-                        store,
-                        ..
-                    },
-                ) => {
-                    let op = RootOp::Recover {
-                        namespace,
-                        kit,
-                        device,
-                        compromised,
-                        from_held: true,
-                        store,
-                    };
+            Modal::RecoverUnconfirmed { mut op, failure } => match key {
+                Key::Char('h') => {
+                    if let RootOp::Recover { from_held, .. } = &mut op {
+                        *from_held = true;
+                    }
                     self.recovering = Some(op.clone());
                     self.modal = Some(Modal::Busy(
                         "Recovering from the version this device holds…".into(),
                     ));
                     (None, vec![Effect::Run(Command::Root(op))])
                 }
-                (Key::Esc | Key::Enter, _) => (None, none()),
-                (_, op) => (Some(Modal::RecoverUnconfirmed { op, failure }), none()),
+                Key::Esc | Key::Enter => (None, none()),
+                _ => (Some(Modal::RecoverUnconfirmed { op, failure }), none()),
+            },
+            Modal::RecoverKitCopy {
+                mut op,
+                v_kit,
+                written_secs,
+            } => match key {
+                Key::Char('y') => {
+                    if let RootOp::Recover { kit_copy, .. } = &mut op {
+                        *kit_copy = Some(v_kit);
+                    }
+                    self.recovering = Some(op.clone());
+                    self.modal = Some(Modal::Busy(format!(
+                        "Recovering from your kit's copy (version {v_kit})…"
+                    )));
+                    (None, vec![Effect::Run(Command::Root(op))])
+                }
+                Key::Esc | Key::Enter => (None, none()),
+                _ => (
+                    Some(Modal::RecoverKitCopy {
+                        op,
+                        v_kit,
+                        written_secs,
+                    }),
+                    none(),
+                ),
             },
             Modal::Started(started) => match key {
                 Key::Esc | Key::Enter => (None, none()),

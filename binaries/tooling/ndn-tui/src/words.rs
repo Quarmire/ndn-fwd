@@ -331,6 +331,17 @@ fn day(ms: u64) -> String {
 /// pairing code's hint is never shown.
 pub const PAIRING_CODE: &str = "pairing code";
 
+/// The question before a recovery from a file kit's own copy (SHAPES §4
+/// (b)): its date, as written in the file, and its version.
+pub fn kit_copy_line(v_kit: u64, written_secs: Option<u64>) -> String {
+    let date =
+        written_secs.map_or_else(|| "an unknown date".to_owned(), ndn_cert::kit_written_date);
+    format!(
+        "Nothing answered. Using your kit's copy from {date} (version {v_kit}). Devices you \
+         still have must be paired again, and any newer changes are replaced."
+    )
+}
+
 /// Where a root key is kept (`os-keyring`, `sealed-file`, `yubikey-piv`,
 /// `file`).
 pub fn root_store(kind: &str) -> String {
@@ -1642,11 +1653,11 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
             w.because("detail")
         ),
         "newest-unconfirmed" if w.get("v_kit").is_some() => format!(
-            "nothing of {ns} answered: recovering from the kit's own copy (version {}{}) \
-             replaces newer changes, and your devices must be paired again; say yes to it, or \
-             connect this device to your Hub or another of your devices and try again",
-            w.or("v_kit", "?"),
-            w.wrap("written_secs", ", written at ", " (Unix seconds)")
+            "nothing of {ns} answered. {}",
+            kit_copy_line(
+                w.get("v_kit").and_then(|v| v.parse().ok()).unwrap_or(0),
+                w.get("written_secs").and_then(|s| s.parse().ok())
+            )
         ),
         "newest-unconfirmed" => format!(
             "whether {} of {ns} is the newest is unknown{}",
@@ -1657,8 +1668,14 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
                                      prefix line printed with them"
             .to_owned(),
         "kit-needs-anchor-link" => format!(
-            "nothing on this device can check a version of {ns} for this kit: use your kit file, \
-             or follow {ns} with its link first"
+            "nothing on this device can check a version of {ns} for this kit: follow {ns} with \
+             its anchor link first (from another of your devices or a member), then recover \
+             again"
+        ),
+        "newest-not-reached" => format!(
+            "something answered for {ns}{} but its newest version never arrived: connect this \
+             device to your Hub or another of your devices, then try again",
+            w.wrap("offered", " offering version ", "")
         ),
         "kit-alone-needs-file-kit" => format!(
             "nothing of {ns} answered, and recovery words carry no copy of it: connect this \
@@ -1822,6 +1839,11 @@ fn link_phrase(w: &W<'_>) -> Option<String> {
         ),
         "link-endpoint-missing" => {
             "a recovery needs the trusted prefix and one Hub address as <ip>:<port>".to_owned()
+        }
+        "link-key-missing" => {
+            "taking down a recovery's link needs its key as 64 hex digits, as the link's answer \
+             gave it"
+                .to_owned()
         }
         "link-dial-failed" => format!(
             "nothing answered at {}{}: try again once it is reachable, or recover from your kit \
