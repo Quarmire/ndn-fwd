@@ -46,7 +46,7 @@ pub(crate) struct Secrets<'a> {
 fn purpose_text(purpose: &SecretPurpose) -> String {
     match purpose {
         SecretPurpose::CreateRoot => "Creating the namespace root".to_string(),
-        SecretPurpose::SignVersion(change) => {
+        SecretPurpose::SignVersion { change, ending } => {
             let change = match change {
                 VersionChange::Revoke { name } => format!("Revoking {name}"),
                 VersionChange::AddKit { namespace } => {
@@ -66,7 +66,15 @@ fn purpose_text(purpose: &SecretPurpose) -> String {
                     format!("Setting which roles of {namespace} need a cut for Data")
                 }
             };
-            format!("{change} signs a new trust context version")
+            if ending.is_empty() {
+                format!("{change} signs a new trust context version")
+            } else {
+                let keys: Vec<String> = ending.iter().map(ToString::to_string).collect();
+                format!(
+                    "{change}, and ending {}, signs a new trust context version",
+                    keys.join(", ")
+                )
+            }
         }
         SecretPurpose::MoveRoot => "Unlocking the namespace root".to_string(),
         SecretPurpose::SealRoot => "Sealing the namespace root".to_string(),

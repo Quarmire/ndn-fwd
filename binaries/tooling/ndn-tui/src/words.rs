@@ -341,7 +341,7 @@ pub fn secret_prompt(request: &SecretRequest) -> String {
     };
     let purpose = match &request.purpose {
         SecretPurpose::CreateRoot => "to protect the new main-device key".to_owned(),
-        SecretPurpose::SignVersion(change) => {
+        SecretPurpose::SignVersion { change, ending } => {
             let change = match change {
                 VersionChange::Revoke { name } => format!("revoking {name}"),
                 VersionChange::AddKit { namespace } => {
@@ -361,7 +361,15 @@ pub fn secret_prompt(request: &SecretRequest) -> String {
                     format!("setting which roles of {namespace} need a cut for their data")
                 }
             };
-            format!("to sign a new version {change}")
+            if ending.is_empty() {
+                format!("to sign a new version {change}")
+            } else {
+                let keys: Vec<String> = ending.iter().map(ToString::to_string).collect();
+                format!(
+                    "to sign a new version {change}, also ending {}",
+                    keys.join(", ")
+                )
+            }
         }
         SecretPurpose::MoveRoot => "to move the main-device key".to_owned(),
         SecretPurpose::SealRoot => "to protect the main-device key in its new place".to_owned(),
@@ -1448,6 +1456,14 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
              listens",
             w.paren("endpoints")
         ),
+        "pair-endpoint-not-a-node" => "the CA's device takes where a device takes links only \
+                                       from a node: nothing was asked and the code was not \
+                                       used; pair by a node code"
+            .to_owned(),
+        "pair-endpoint-no-namespace" => "that CA belongs to no namespace and records no node's \
+                                         endpoints: nothing was asked; pair with your \
+                                         namespace's own CA"
+            .to_owned(),
         "pair-hint-damaged" => "the pairing record that came back failed its check: it is \
                                 damaged, or it is not from the device that made the code"
             .to_owned(),
@@ -2912,27 +2928,54 @@ mod tests {
         let name = |uri: &str| uri.parse::<ndn_packet::Name>().unwrap();
         let purposes = [
             SecretPurpose::CreateRoot,
-            SecretPurpose::SignVersion(VersionChange::Revoke {
-                name: name("/home/bob/member/phone"),
-            }),
-            SecretPurpose::SignVersion(VersionChange::AddKit {
-                namespace: name("/home/bob"),
-            }),
-            SecretPurpose::SignVersion(VersionChange::RevokeKit {
-                key: name("/home/bob/KEY/kit"),
-            }),
-            SecretPurpose::SignVersion(VersionChange::UpdateSchema {
-                namespace: name("/home/bob"),
-            }),
-            SecretPurpose::SignVersion(VersionChange::Readmit {
-                key: name("/home/bob/member/phone/KEY/k"),
-            }),
-            SecretPurpose::SignVersion(VersionChange::EndKeys {
-                namespace: name("/home/bob"),
-            }),
-            SecretPurpose::SignVersion(VersionChange::DataRequiresCut {
-                namespace: name("/home/bob"),
-            }),
+            SecretPurpose::SignVersion {
+                change: VersionChange::Revoke {
+                    name: name("/home/bob/member/phone"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::AddKit {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::RevokeKit {
+                    key: name("/home/bob/KEY/kit"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::UpdateSchema {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::Readmit {
+                    key: name("/home/bob/member/phone/KEY/k"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::EndKeys {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::DataRequiresCut {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::Revoke {
+                    name: name("/home/bob/member/phone"),
+                },
+                ending: vec![name("/home/bob/member/tablet/KEY/k")],
+            },
             SecretPurpose::MoveRoot,
             SecretPurpose::SealRoot,
             SecretPurpose::CreateKit {
