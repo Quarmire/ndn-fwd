@@ -70,6 +70,10 @@ pub fn next_step(n: NextStep) -> &'static str {
             "Ask the person, through someone you both trust, which line of their prefix is \
              theirs; follow it again only after that check."
         }
+        NextStep::RecoverAgain => {
+            "Recover the prefix again, with this device connected to one of your other devices \
+             or your Hub."
+        }
         NextStep::Other => "See the message.",
     }
 }
@@ -177,6 +181,26 @@ pub fn trust_event(e: &TrustEvent) -> Option<String> {
             ),
             _ => format!("{namespace} was forgotten: follow it again to trust it"),
         },
+        TrustEvent::KitLineDiverged {
+            namespace,
+            v_kit,
+            jumped_to,
+            offered,
+            ..
+        } => format!(
+            "{namespace} was recovered here from the kit's own copy (version {v_kit}, now \
+             {jumped_to} on), and another of your devices holds a newer line (version \
+             {offered}): recover again with this device connected to it or to your Hub"
+        ),
+        TrustEvent::KitRefreshDue {
+            namespace,
+            version,
+            removed,
+        } => format!(
+            "{namespace} version {version} removes {}: recovery kit files made before it hold an \
+             old copy of the prefix; refresh them (Recovery kits)",
+            removed.join(", ")
+        ),
         TrustEvent::Unknown => return None,
     };
     Some(finish(&line))
@@ -1617,10 +1641,45 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
             w.wrap("held_version", " than version ", ""),
             w.because("detail")
         ),
+        "newest-unconfirmed" if w.get("v_kit").is_some() => format!(
+            "nothing of {ns} answered: recovering from the kit's own copy (version {}{}) \
+             replaces newer changes, and your devices must be paired again; say yes to it, or \
+             connect this device to your Hub or another of your devices and try again",
+            w.or("v_kit", "?"),
+            w.wrap("written_secs", ", written at ", " (Unix seconds)")
+        ),
         "newest-unconfirmed" => format!(
             "whether {} of {ns} is the newest is unknown{}",
             w.version_or("held_version", "the version held"),
             w.because("detail")
+        ),
+        "kit-names-no-namespace" => "recovery words do not name what they recover: enter the \
+                                     prefix line printed with them"
+            .to_owned(),
+        "kit-needs-anchor-link" => format!(
+            "nothing on this device can check a version of {ns} for this kit: use your kit file, \
+             or follow {ns} with its link first"
+        ),
+        "kit-alone-needs-file-kit" => format!(
+            "nothing of {ns} answered, and recovery words carry no copy of it: connect this \
+             device to your Hub or another of your devices, then try again"
+        ),
+        "kit-without-lineage" => format!(
+            "nothing of {ns} answered, and this kit file carries no copy of it (it was made \
+             before kits did): connect this device to your Hub or another of your devices, then \
+             try again; refresh the kit file once you have a device"
+        ),
+        "kit-newer-than-network" => format!(
+            "what answered for {ns} is behind your kit (version {} against the kit's {}): \
+             recover through another of your devices or your Hub",
+            w.or("newest", "?"),
+            w.or("v_kit", "?")
+        ),
+        "kit-line-diverged" => format!(
+            "{ns} was recovered here from the kit's own copy, and another of your devices holds \
+             a newer line (version {}): recover again with this device connected to it or to \
+             your Hub",
+            w.or("offered", "?")
         ),
         "recover-on-root-device" => {
             format!("this device is the main device of {ns}: nothing to recover")
@@ -1760,6 +1819,15 @@ fn link_phrase(w: &W<'_>) -> Option<String> {
             w.secs("idle_secs", " (", ")"),
             duration(w.or("min", "10")),
             duration(w.or("max", "86400"))
+        ),
+        "link-endpoint-missing" => {
+            "a recovery needs the trusted prefix and one Hub address as <ip>:<port>".to_owned()
+        }
+        "link-dial-failed" => format!(
+            "nothing answered at {}{}: try again once it is reachable, or recover from your kit \
+             file's own copy",
+            w.or("endpoint", "the Hub's address"),
+            w.wrap("namespace", " for ", "")
         ),
 
         // command answers
@@ -2726,6 +2794,18 @@ mod tests {
                 namespace: "/home/bob".into(),
                 cause: "genesis-fork".into(),
                 code: Some("genesis-fork".into()),
+            },
+            TrustEvent::KitLineDiverged {
+                namespace: "/home/bob".into(),
+                v_kit: 5,
+                jumped_to: 69,
+                offered: 105,
+                code: "kit-line-diverged".into(),
+            },
+            TrustEvent::KitRefreshDue {
+                namespace: "/home/bob".into(),
+                version: 7,
+                removed: vec!["/home/bob/member/laptop/KEY/l1".into()],
             },
         ]
     }

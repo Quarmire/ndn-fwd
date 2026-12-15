@@ -11,6 +11,7 @@ use ndn_cert::report::{
 };
 use ndn_cert::{CreatedInvite, InviteEntry, InviteRequest, InviteState, IssuedEntry, KitFormat};
 use ndn_mgmt_wire::{LinkModeArg, PendingApproval};
+use ndn_namespace::root::recover::NewestSource;
 use ndn_packet::Name;
 use ndn_trust_envelope::TrustEnvelope;
 use zeroize::Zeroizing;
@@ -942,7 +943,7 @@ impl App {
                 namespace,
                 previous,
                 version,
-                confirmed,
+                source,
                 compromised,
                 identity,
                 fingerprint,
@@ -967,10 +968,28 @@ impl App {
                         )
                     },
                 ];
-                if !confirmed {
-                    lines.push(format!(
+                match &source {
+                    NewestSource::Network {
+                        jumped_to: Some(jumped_to),
+                        ..
+                    } => lines.push(format!(
+                        "Version {previous} came from your Hub alone: the recovery jumped to version {jumped_to}, so a version the Hub held back cannot take over."
+                    )),
+                    NewestSource::Network { .. } => {}
+                    NewestSource::Vouched { .. } => lines.push(format!(
                         "No device answered that version {previous} was the newest: you vouched for it."
-                    ));
+                    )),
+                    NewestSource::Kit {
+                        v_kit,
+                        written_secs,
+                        jumped_to,
+                    } => lines.push(format!(
+                        "No device answered: recovered from the kit's own copy (version {v_kit}{}), jumped to version {jumped_to}, keeping nothing else. Pair your devices again.",
+                        written_secs.map_or_else(String::new, |s| format!(
+                            ", written {}",
+                            crate::ui::relative(s)
+                        ))
+                    )),
                 }
                 lines.push(handed(&h));
                 match &root_handed {

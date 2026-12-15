@@ -124,7 +124,8 @@ pub enum RootOp {
         /// are revoked (else they stay trusted).
         compromised: bool,
         /// Nothing answers: the person vouches that no newer version than
-        /// the one held exists.
+        /// the one held exists (holding none: recover from a file kit's own
+        /// copy).
         from_held: bool,
         store: RootStoreKind,
     },
@@ -273,9 +274,9 @@ pub enum RootDone {
         /// The newest version: signed by the new main key once `root_handed`
         /// is taken.
         version: u64,
-        /// A node confirmed the version recovered from is the newest
-        /// (`false`: nothing answered and the person vouched for it).
-        confirmed: bool,
+        /// Where the version recovered from came from (a node answered, the
+        /// person vouched, or the kit's own copy).
+        source: recover::NewestSource,
         compromised: bool,
         identity: String,
         fingerprint: String,
@@ -487,6 +488,15 @@ pub async fn run(
                     },
                     kept_kits: Vec::new(),
                     cuts: Vec::new(),
+                    // The device's routes, and a file kit's own Endpoints.
+                    from: match from_held {
+                        true => recover::RecoverFrom::NetworkElseKit {
+                            endpoints: Vec::new(),
+                        },
+                        false => recover::RecoverFrom::Network {
+                            endpoints: Vec::new(),
+                        },
+                    },
                     from_held,
                     root: store_choice(store),
                     // Certifying the keys revoked with a cut again needs the
@@ -515,7 +525,7 @@ pub async fn run(
                 namespace: done.namespace.to_string(),
                 previous: r.previous_version,
                 version: r.root_version.context.version(),
-                confirmed: done.confirmed,
+                source: done.source.clone(),
                 compromised,
                 identity: r.device_identity.to_string(),
                 fingerprint: hex(&done.anchor_fingerprint),

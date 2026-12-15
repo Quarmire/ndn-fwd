@@ -669,6 +669,8 @@ pub fn trust_kind(event: &TrustEvent) -> &'static str {
         TrustEvent::EnrollmentEnded { .. } => "enrollment-ended",
         TrustEvent::RenewalFailed { .. } => "renewal-failed",
         TrustEvent::ContextForgotten { .. } => "context-forgotten",
+        TrustEvent::KitLineDiverged { .. } => "kit-line-diverged",
+        TrustEvent::KitRefreshDue { .. } => "kit-refresh-due",
         TrustEvent::Unknown => "unknown",
     }
 }
@@ -698,6 +700,8 @@ pub fn follow_up_trust(event: &TrustEvent) -> Vec<Listing> {
         ],
         TrustEvent::EnrollmentEnded { .. } => vec![Listing::Requests],
         TrustEvent::RenewalFailed { .. } => vec![Listing::Memberships],
+        TrustEvent::KitLineDiverged { .. } => vec![Listing::Refresh],
+        TrustEvent::KitRefreshDue { .. } => Vec::new(),
         TrustEvent::ContextForgotten { .. } => vec![
             Listing::Memberships,
             Listing::Roots,
