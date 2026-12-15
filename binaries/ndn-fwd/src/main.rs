@@ -1677,18 +1677,22 @@ async fn main() -> Result<()> {
         );
     }
 
-    let listener_engine = engine.clone();
-    let listener_cancel = cancel.clone();
-    let program_groups = fwd_config.security.program_groups.clone();
-    let ndn_listener_task = tokio::spawn(async move {
-        mgmt_ndn::run_face_listener(
-            &face_socket,
-            ndn_face::local::ProgramPeers::new(&program_groups),
-            listener_engine,
-            listener_cancel,
-        )
-        .await;
-    });
+    // Bound here, so a socket the forwarder cannot serve stops it starting.
+    let face_listener = ndn_face::local::IpcListener::bind(&face_socket)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "cannot bind the face socket {face_socket}: {e}; free the path or set \
+                 [management] face_socket to a path this user may create"
+            )
+        })?
+        .with_program_peers(ndn_face::local::ProgramPeers::new(
+            &fwd_config.security.program_groups,
+        ));
+    let ndn_listener_task = tokio::spawn(mgmt_ndn::run_face_listener(
+        face_listener,
+        engine.clone(),
+        cancel.clone(),
+    ));
 
     wait_for_shutdown_signal().await?;
 
