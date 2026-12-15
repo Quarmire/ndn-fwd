@@ -3,7 +3,8 @@
 //! relay and sleep state, from [`Links::report`] (`ndn-ctl link list` prints
 //! it); `connect`, `disconnect` and `mode` — the link commands of
 //! `ndn-ctl link`; `dial-recovery` — a recovery's first contact with the Hub
-//! endpoints of a kit (only the namespace's RDR prefix routed over it).
+//! endpoints of a kit (only the namespace's RDR prefix routed over it) —
+//! and `undial-recovery`, which takes it down again.
 //!
 //! A command answers a [`Detail`] as JSON in the status text (codes
 //! `linking`, `link-released`, `link-mode-set`); a refusal is a
@@ -63,6 +64,13 @@ impl MgmtModule for LinksMgmtModule {
             }
             .into();
         }
+        if verb_name == verb::UNDIAL_RECOVERY {
+            return match undial_recovery(links, &params) {
+                Ok(done) => answer(&done),
+                Err(refusal) => refusal_response(&refusal),
+            }
+            .into();
+        }
         match command(links, verb_name, &params) {
             Ok(done) => answer(&done),
             Err(refusal) => refusal_response(&refusal),
@@ -83,6 +91,7 @@ fn running<'a>(
         verb::DISCONNECT,
         verb::MODE,
         verb::DIAL_RECOVERY,
+        verb::UNDIAL_RECOVERY,
     ];
     if !known.contains(&verb_name) {
         let asked = String::from_utf8_lossy(verb_name);
@@ -90,7 +99,7 @@ fn running<'a>(
             code::LINKS_UNKNOWN_VERB,
             format!(
                 "the links module has no verb {asked:?}; it answers list, connect, disconnect, \
-                 mode and dial-recovery"
+                 mode, dial-recovery and undial-recovery"
             ),
         )
         .with("verb", asked));
@@ -157,6 +166,35 @@ async fn dial_recovery(
         format!("linked to {endpoint} for the newest version of {namespace}"),
     )
     .with("endpoint", endpoint)
+    .with("key", key))
+}
+
+/// `undial-recovery`: take down the first-contact link `dial-recovery` made
+/// to the key in `uri` (64 hex digits, as its answer gave it), unless it has
+/// shown a certificate this device holds since ([`Links::undial_by_key`]):
+/// the recovery knows its newest version, and whoever answered keeps no
+/// route of the namespace. Nothing to take down is no refusal.
+fn undial_recovery(links: &Links, params: &ControlParameters) -> Result<Detail, TrustRefusal> {
+    let given = params.uri.as_deref();
+    let Some(key) = given.and_then(ndn_face_quic::KeyFingerprint::from_hex) else {
+        let refused = TrustRefusal::new(
+            code::LINK_KEY_MISSING,
+            "a recovery undial names the key of the link to take down, as 64 hex digits (the \
+             key the dial's answer named)",
+        );
+        return Err(match given {
+            Some(given) => refused.with("uri", given),
+            None => refused,
+        });
+    };
+    links.undial_by_key(
+        key,
+        "a recovery's first contact is taken down: the recovery knows its newest version",
+    );
+    Ok(Detail::new(
+        link_code::LINK_RELEASED,
+        format!("the recovery's first-contact link to {key} is taken down"),
+    )
     .with("key", key))
 }
 
@@ -545,6 +583,38 @@ pub(crate) mod tests {
             assert!(!names_the_host(&detail.text), "{detail:?}");
             details.extend(&detail.causes);
         }
+        cancel.cancel();
+    }
+
+    /// `undial-recovery` takes down a recovery's first contact by the key
+    /// `dial-recovery` answered with (64 hex digits): refused without one,
+    /// answered `link-released` with one (gone already or never made, there
+    /// is nothing left routed either way).
+    #[tokio::test]
+    async fn a_recovery_link_is_taken_down_by_its_key() {
+        let cancel = CancellationToken::new();
+        let links = links(&cancel);
+        running(verb::UNDIAL_RECOVERY, Some(&links)).unwrap();
+        for uri in [None, Some("not-a-key"), Some("ab")] {
+            let params = ControlParameters {
+                uri: uri.map(Into::into),
+                ..Default::default()
+            };
+            let refused = undial_recovery(&links, &params).unwrap_err();
+            assert!(refused.is(code::LINK_KEY_MISSING), "{refused:?}");
+        }
+        let key = KeyFingerprint([3; 32]).to_string();
+        let done = undial_recovery(
+            &links,
+            &ControlParameters {
+                uri: Some(key.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(done.code, link_code::LINK_RELEASED);
+        assert_eq!(done.param("key"), Some(key.as_str()));
+        assert!(!names_the_host(&serde_json::to_string(&done).unwrap()));
         cancel.cancel();
     }
 
