@@ -8,8 +8,12 @@
 //! root device and CA of a self-certifying namespace `/user/<0xA1: SHA-256
 //! of its root>` (`ndn-fwd init --self-certifying`, NS below), behind a
 //! port-restricted cone NAT box (it dials, nothing reaches it unasked); the
-//! phone (.4) and a tablet (.5), daemons with empty PIBs that dial QUIC
-//! links. NS is made with a new namespace's default policy (every member
+//! phone (.4) and a tablet, daemons with empty PIBs that dial QUIC links. The
+//! tablet runs in a network namespace of its own (a roamer of `nat.rs`, at
+//! 10.1.1.2, never moved): once it listens for links on every address
+//! (`0.0.0.0`), the QUIC port is its alone, not the relay's on the harness's
+//! `lo`.
+//! NS is made with a new namespace's default policy (every member
 //! confirmed: an invite and the person's approval); `ndn-fwd schema update`
 //! then signs v3 advertising the relay (`[[ca.relay]]`: its device name,
 //! link key and endpoint). The relay holds NS's trust context (its genesis
@@ -50,6 +54,8 @@ use crate::world::{CaCfg, NodeCfg, QUIC_PORT};
 const RELAY_NS: &str = "/pgr";
 const RELAY: u8 = 2;
 const BOX: u8 = 1;
+/// The tablet's roamer (`Nat::add_roamer`).
+const TABLET: u8 = 1;
 
 /// A code `ndn-fwd pair` made: its text, id, signed expiry and warnings.
 pub(super) struct Made {
@@ -396,7 +402,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         return Ok(());
     }
     sc.step(
-        "build NAT box 1 (port-restricted cone) for the laptop",
+        "build NAT box 1 (port-restricted cone) for the laptop, and the tablet's own network \
+         namespace",
         |cx| {
             let mut nat = Nat::new(cx.w.dir.join("nat"))?;
             let k = nat.add_box(NatKind::Cone)?;
@@ -405,6 +412,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 "box {k}: public {}, laptop {} on its LAN",
                 b.public, b.device_ip
             ));
+            let t = nat.add_roamer()?;
+            cx.evidence(&format!("tablet at {}", nat.roamer(t).home));
             cx.w.nat = Some(nat);
             Ok(())
         },
@@ -437,7 +446,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         ..base.clone()
     };
     sc.world.add("phone", 4, joiner.clone());
-    sc.world.add("tablet", 5, joiner);
+    sc.world.add_roaming("tablet", TABLET, joiner);
 
     let relay_key = sc.step(
         &format!(
