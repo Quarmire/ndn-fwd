@@ -113,15 +113,19 @@ fn enc_lines(pib_dir: &Path, pending: &[end_keys::Pending]) -> Vec<String> {
                 .map_err(|e| e.to_string())
         });
     match held {
-        Ok(held) => lines.extend(
-            held.into_iter()
-                .map(|(name, _)| name.to_string())
-                .filter(|n| n.contains("/32=enc/KEY/") || n.contains("/32=enc/ESCROW/"))
-                .map(|n| format!("enc_key_held   = {n}")),
-        ),
+        Ok(held) => lines.extend(held.iter().filter_map(|(name, _)| held_line(name))),
         Err(e) => lines.push(format!("enc_key_held   = ? (not read: {e})")),
     }
     lines
+}
+
+/// The `enc_key_held` line of a held secret `name` that is a person or
+/// escrow key (`<ns>/32=enc/KEY|ESCROW/<id>`); `None` for any other secret.
+fn held_line(name: &ndn_packet::Name) -> Option<String> {
+    let c = name.components();
+    let ns = ndn_packet::Name::from_components(c[..c.len().saturating_sub(3)].iter().cloned());
+    (ndn_security::is_enc_key_name(&ns, name) || ndn_security::is_escrow_key_name(&ns, name))
+        .then(|| format!("enc_key_held   = {name}"))
 }
 
 /// `ndn-fwd status`: the roots this PIB holds, their held versions, the
@@ -301,6 +305,23 @@ mod tests {
         assert!(some.contains("only for roles guest,member"), "{some}");
         let none = data_requires_cut_notice(&ns(), &[]).unwrap();
         assert!(none.contains("refused for no role"), "{none}");
+    }
+
+    /// `status` lists each person and escrow key held (`enc_key_held`), and
+    /// no other secret (a delivery key, a name merely spelled alike).
+    #[test]
+    fn status_lists_held_person_and_escrow_keys_only() {
+        let line = |s: &str| held_line(&s.parse().unwrap());
+        assert_eq!(
+            line("/home/bob/32=enc/KEY/0011223344556677").as_deref(),
+            Some("enc_key_held   = /home/bob/keyword=enc/KEY/0011223344556677")
+        );
+        assert_eq!(
+            line("/home/bob/32=enc/ESCROW/0011223344556677").as_deref(),
+            Some("enc_key_held   = /home/bob/keyword=enc/ESCROW/0011223344556677")
+        );
+        assert_eq!(line("/home/bob/member/phone/32=enc/0011223344556677"), None);
+        assert_eq!(line("/home/bob/enc/KEY/0011223344556677"), None);
     }
 
     /// `status` over a real PIB: a root made by `init` lists every role and
