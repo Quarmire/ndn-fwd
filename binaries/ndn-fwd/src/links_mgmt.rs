@@ -141,7 +141,7 @@ async fn dial_recovery(
     let given = params.uri.as_deref().ok_or_else(missing)?;
     let endpoint: std::net::SocketAddr = given.parse().map_err(|_| missing().with("uri", given))?;
     let prefix = ndn_cert::rdr_prefix(&namespace);
-    let key = links
+    let reached = links
         .dial_first(
             namespace.clone(),
             endpoint,
@@ -166,7 +166,7 @@ async fn dial_recovery(
         format!("linked to {endpoint} for the newest version of {namespace}"),
     )
     .with("endpoint", endpoint)
-    .with("key", key))
+    .with("key", reached.key))
 }
 
 /// `undial-recovery`: take down the first-contact link `dial-recovery` made
