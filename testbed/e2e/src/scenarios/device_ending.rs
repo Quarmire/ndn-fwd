@@ -179,10 +179,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     sc.step(
         &format!(
             "the data-layer host on the root writes the key's cut bounded at held_before; \
-             `ndn-fwd end-keys --cut <file> --yes` signs one new version (v{})",
+             `ndn-fwd end-keys --cut <file> --yes` signs one new version (v{}), which rotates \
+             the person encryption key",
             v0 + 1
         ),
         |cx| {
+            let (before, _) = cx.enc_listed("root", NS)?;
             let file = cx.w.dir.join("tab.cut");
             let mut host = Host::start(cx, "root", &root.identity)?;
             host.ok(
@@ -198,8 +200,24 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 .args(["--namespace", NS, "--yes", "-c"])
                 .arg(cx.w.node("root").cfg_arg())
                 .env("NDN_ROOT_PASSPHRASE", ROOT_PASS);
-            cx.ok(op, "end-keys")?;
-            cx.expect_version("root", NS, v0 + 1)
+            let out = cx.ok(op, "end-keys")?;
+            cx.expect_version("root", NS, v0 + 1)?;
+            if !out.stdout.contains("encryption key rotated; ") {
+                return Err(format!(
+                    "end-keys did not say the encryption key rotated: {}",
+                    out.stdout
+                ));
+            }
+            let (after, _) = cx.enc_listed("root", NS)?;
+            if after == before {
+                return Err(format!(
+                    "v{} still lists the encryption key {before}; ending a member's key \
+                     rotates it",
+                    v0 + 1
+                ));
+            }
+            cx.evidence(&format!("v{} rotates {before} -> {after}", v0 + 1));
+            Ok(())
         },
     )?;
     sc.step(

@@ -424,7 +424,7 @@ USAGE:
   ndn-fwd recovery-kit create --format words|file|yubikey [--out <path>]
                 [--kit-passphrase-file <path>] [--kit-pin-file <path>]
                 [--kit-yubikey-slot 9d] [--kit-yubikey-serial <n>]
-                [--kit-touch-policy always|cached|never] [--replace-slot]
+                [--kit-touch-policy always|cached|never] [--replace-slot] [--escrow]
                 [--passphrase-file <path> | --pin-file <path>] [--pib <dir>]
                 [--namespace <prefix>]
                                           on the root device: make a recovery
@@ -438,7 +438,11 @@ USAGE:
                                           yubikey (P-256 on a second token's PIV
                                           slot; never the root's token, never
                                           over a slot's key unless
-                                          --replace-slot). The version goes to
+                                          --replace-slot). --escrow (words and
+                                          file only) also lists an escrow key
+                                          derived from the kit: anyone with the
+                                          kit can open everything sealed to
+                                          you. The version goes to
                                           the daemon that uses this PIB. Kit
                                           secrets come from
                                           NDN_KIT_PASSPHRASE / NDN_KIT_PIN /
@@ -1407,7 +1411,7 @@ async fn main() -> Result<()> {
             engine: engine.clone(),
             keyring: trust_keyring,
             pib_root: pib_root(&fwd_config),
-            publisher: published_contexts,
+            publisher: published_contexts.clone(),
             signing: active_identity.clone(),
             own_certs: Some(own_certs),
             dv_keeps_startup_key: fwd_config.routing.dv.enabled
@@ -1429,6 +1433,42 @@ async fn main() -> Result<()> {
     if let Some(links) = &links {
         trust_admin.transit.follow_with(Arc::clone(links));
     }
+    // The person encryption keys this device holds (R47): its delivery key
+    // of each namespace it keeps is made or served now, at each start,
+    // before any enrollment it finishes below asks for a grant.
+    match ndn_security::FilePib::open(pib_root(&fwd_config), crate::keeper::process()) {
+        Ok(pib) => {
+            let keys = ndn_security::EncKeys::open(Arc::new(pib));
+            if let Err(refused) = trust_admin
+                .ns
+                .hold_enc_keys(keys, trust_admin.vault.as_ref())
+                .await
+            {
+                tracing::error!(target: "security", "{refused}: this device gets no grant of the person encryption key until it is fixed and the daemon restarted");
+            }
+        }
+        Err(e) => tracing::error!(
+            target: "security",
+            pib = %pib_root(&fwd_config).display(),
+            error = %e,
+            "the PIB cannot be opened for the person encryption keys: this device gets no grant of them until it can be (check the PIB's permissions, then restart the daemon)"
+        ),
+    }
+    // On a namespace's root device, its CA's person encryption duties
+    // (rotations' grants published, renewal, catch-up), kept until the
+    // daemon stops.
+    let root_enc: Vec<ndn_namespace::root::enc::RootEnc> = match &published_contexts {
+        Some(published) => ca_hosts
+            .iter()
+            .map(|host| host.run_enc(published.clone()))
+            .collect(),
+        None => {
+            if !ca_hosts.is_empty() {
+                tracing::error!(target: "security", "no trust-context publisher runs: the CAs seal no person encryption key grants (configure the PIB so contexts are published, then restart)");
+            }
+            Vec::new()
+        }
+    };
     context_refresh::spawn_periodic(
         Arc::clone(&trust_admin),
         fwd_config.security.context_refresh_secs,
@@ -1721,6 +1761,7 @@ async fn main() -> Result<()> {
     // Each CA answers the status Interests it holds while the faces still
     // forward, so devices waiting on a request ask the restarted CA instead
     // of waiting out their Interests, and stops.
+    drop(root_enc);
     for host in ca_hosts {
         host.stop().await;
     }

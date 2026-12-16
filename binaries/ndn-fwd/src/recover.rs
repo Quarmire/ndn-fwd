@@ -90,7 +90,9 @@ use crate::context_adopt::namespace_words;
 use crate::onboard::{flag, flag_values, pib_dir, positionals};
 use crate::recovery_kit::kit_spec;
 use crate::revoke::{cut_refused, cut_text, loss_time, print_left_out, read_cut_file};
-use crate::root_host::{Secrets, daemon, handed_text, namespace_arg, print_keys_to_end, render};
+use crate::root_host::{
+    Secrets, daemon, handed_text, namespace_arg, print_enc, print_keys_to_end, render,
+};
 
 /// The question a compromised recovery asks once `N+1` is taken.
 const RECERTIFY_QUESTION: &str = "Certify these keys again with the new CA? [y/N]";
@@ -427,6 +429,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         cuts: cut_files,
         recertified,
         old_root: effective,
+        enc,
         ..
     } = done;
     // What the recovery took the old root to be: a jump or the kit's own
@@ -505,6 +508,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         recovered.previous_version,
         handed_text(&handed, &daemon, next, &pib_dir)
     );
+    print_enc(enc.as_ref());
     // Whether the new root signs the newest version.
     let root_taken = match root_handed {
         Ok(handed) => {

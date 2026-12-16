@@ -443,7 +443,7 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
                 "--kit-touch-policy",
             ],
             repeatable: &[],
-            switches: &["--replace-slot"],
+            switches: &["--replace-slot", "--escrow"],
             positionals: 1,
         },
     ),
@@ -813,6 +813,7 @@ async fn run_init(args: &[String]) -> Result<()> {
         approval,
         link,
         relays,
+        enc_key,
     } = &made.policies;
     let root_dev = &out.init;
     // The daemon may run from another directory: print an absolute path.
@@ -832,6 +833,9 @@ async fn run_init(args: &[String]) -> Result<()> {
         "device_cert    = {} (issued by the CA)",
         out.device_cert_path.display()
     );
+    if let Some(enc) = enc_key {
+        println!("enc_key        = {} (the person encryption key)", enc.key);
+    }
     let root_lines = crate::root_key::describe_new_root(&out.root_store, &pib_dir);
     println!("{}", root_lines[0]);
     println!(

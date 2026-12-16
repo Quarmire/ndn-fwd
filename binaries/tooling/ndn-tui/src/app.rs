@@ -550,6 +550,9 @@ pub enum Modal {
         namespace: String,
         action: KitAction,
         path: Option<Input>,
+        /// A kit being made lists an escrow key (`e` toggles it; word and
+        /// file kits only).
+        escrow: bool,
     },
     RevokeKit {
         namespace: String,
@@ -1515,6 +1518,7 @@ impl App {
                     namespace: ns.to_owned(),
                     action: KitAction::Create,
                     path: None,
+                    escrow: false,
                 });
             }
             Key::Char('c') if powers.root => {
@@ -1522,6 +1526,7 @@ impl App {
                     namespace: ns.to_owned(),
                     action: KitAction::Check,
                     path: None,
+                    escrow: false,
                 });
             }
             Key::Char('m') if powers.root => {
@@ -1879,6 +1884,7 @@ impl App {
                 namespace,
                 action,
                 path: Some(mut path),
+                escrow,
             } => match key {
                 Key::Esc => (None, none()),
                 Key::Enter => {
@@ -1891,6 +1897,7 @@ impl App {
                             namespace: ns,
                             format: KitFormat::File,
                             out: Some(file),
+                            escrow,
                         },
                         KitAction::Check => RootOp::KitCheck {
                             namespace: ns,
@@ -1907,6 +1914,7 @@ impl App {
                             namespace,
                             action,
                             path: Some(path),
+                            escrow,
                         }),
                         none(),
                     )
@@ -1916,6 +1924,7 @@ impl App {
                 namespace,
                 action,
                 path: None,
+                escrow,
             } => {
                 let Ok(ns) = namespace.parse::<Name>() else {
                     return (None, none());
@@ -1929,6 +1938,20 @@ impl App {
                                 namespace,
                                 action,
                                 path: Some(Input { text: default }),
+                                escrow,
+                            }),
+                            none(),
+                        );
+                    }
+                    // Escrow is a choice of a kit being made; a security key
+                    // takes none, so it is no choice while escrow is on.
+                    (Key::Char('e'), KitAction::Create) => {
+                        return (
+                            Some(Modal::Kit {
+                                namespace,
+                                action,
+                                path: None,
+                                escrow: !escrow,
                             }),
                             none(),
                         );
@@ -1937,11 +1960,13 @@ impl App {
                         namespace: ns,
                         format: KitFormat::Words,
                         out: None,
+                        escrow,
                     },
-                    (Key::Char('h'), KitAction::Create) => RootOp::KitCreate {
+                    (Key::Char('h'), KitAction::Create) if !escrow => RootOp::KitCreate {
                         namespace: ns,
                         format: KitFormat::Yubikey,
                         out: None,
+                        escrow: false,
                     },
                     (Key::Char('w'), KitAction::Check) => RootOp::KitCheck {
                         namespace: ns,
@@ -1957,6 +1982,7 @@ impl App {
                                 namespace,
                                 action,
                                 path: None,
+                                escrow,
                             }),
                             none(),
                         );

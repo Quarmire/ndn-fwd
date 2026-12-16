@@ -29,7 +29,8 @@ use ndn_packet::Name;
 
 use crate::onboard::{pib_dir, positionals};
 use crate::root_host::{
-    Secrets, daemon, handed_text, namespace_arg, print_keys_to_end, render, render_before_signing,
+    Secrets, daemon, handed_text, namespace_arg, print_enc, print_keys_to_end, render,
+    render_before_signing,
 };
 
 /// A refused re-admission into the cut of `key` (on the PIB at `pib_dir`,
@@ -142,6 +143,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         "handed_over    = {}",
         handed_text(&done.handed_over, &daemon, version, &pib_dir)
     );
+    print_enc(done.enc.as_ref());
     println!();
     println!(
         "# Every node accepts these exact packets (name and bytes) of {} once it holds",

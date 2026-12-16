@@ -136,6 +136,7 @@ fn root_facts(notice: Option<&str>) -> RootFacts {
                 .into(),
         }],
         notice: notice.map(str::to_owned),
+        enc: "encryption key 5f3a, escrow on".into(),
     }
 }
 
@@ -407,6 +408,61 @@ fn a_prefix_shows_what_the_role_allows_and_no_more() {
             "a follower is offered {key}:\n{follower}"
         );
     }
+}
+
+/// The root view says which person encryption key the held version lists
+/// and whether escrow is on, in ndn-namespace's words.
+#[test]
+fn the_root_view_shows_the_encryption_key_and_escrow() {
+    let mut app = app();
+    app.screen = Screen::Prefix("/home/bob".into());
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("encryption key 5f3a, escrow on"),
+        "no encryption key line:\n{screen}"
+    );
+}
+
+/// The kit form's escrow toggle: off by default with every kind offered;
+/// on, it shows both warnings verbatim and hides the security key, which
+/// takes no escrow; the kit is made with escrow.
+#[test]
+fn the_kit_form_toggles_escrow_and_hides_the_security_key() {
+    use ndn_namespace::root::enc::{FILE_KIT_ESCROW_WARNING, WORD_KIT_ESCROW_WARNING};
+    let mut app = app();
+    app.screen = Screen::Prefix("/home/bob".into());
+    assert!(app.handle(Msg::Key(Key::Char('k'))).is_empty());
+    let off = render(&app, 120, 40);
+    assert!(off.contains("YubiKey"), "{off}");
+    assert!(off.contains("escrow off"), "{off}");
+    assert!(!off.contains(WORD_KIT_ESCROW_WARNING), "{off}");
+
+    assert!(app.handle(Msg::Key(Key::Char('e'))).is_empty());
+    let on = render(&app, 120, 40);
+    assert!(on.contains("e  escrow on"), "{on}");
+    assert!(!on.contains("YubiKey"), "{on}");
+    assert!(on.contains(WORD_KIT_ESCROW_WARNING), "{on}");
+    assert!(on.contains(FILE_KIT_ESCROW_WARNING), "{on}");
+    // The security key is not a choice with escrow on.
+    assert!(app.handle(Msg::Key(Key::Char('h'))).is_empty());
+    assert!(
+        matches!(app.modal, Some(Modal::Kit { .. })),
+        "{:?}",
+        app.modal
+    );
+
+    match app.handle(Msg::Key(Key::Char('w'))).as_slice() {
+        [Effect::Run(Command::Root(RootOp::KitCreate { escrow, .. }))] => assert!(*escrow),
+        other => panic!("no word kit made: {other:?}"),
+    }
+
+    // Checking a kit has no escrow toggle.
+    app.modal = None;
+    assert!(app.handle(Msg::Key(Key::Char('c'))).is_empty());
+    assert!(app.handle(Msg::Key(Key::Char('e'))).is_empty());
+    let check = render(&app, 120, 40);
+    assert!(!check.contains("e  escrow"), "{check}");
+    assert!(check.contains("YubiKey"), "{check}");
 }
 
 /// Type `text` into the open dialog.

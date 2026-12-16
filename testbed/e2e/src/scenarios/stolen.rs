@@ -1139,14 +1139,33 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             Ok((thief, tab))
         },
     )?;
-    sc.step(
+    let rotated = sc.step(
         "the owner revokes the phone with its cut, saying when it was lost: a new trust-context \
-         version; the revocation lists the entries the cut left out, and the root's devices \
-         list shows the phone's key revoked, lost at the time given (signed in the cut)",
+         version that rotates the person encryption key; the revocation lists the entries the \
+         cut left out, and the root's devices list shows the phone's key revoked, lost at the \
+         time given (signed in the cut)",
         |cx| {
+            let (before, _) = cx.enc_listed("laptop", NS)?;
             let file = cut_file.display().to_string();
             let op = root_op(cx, &["revoke", PHONE, "--cut", &file, "--lost", &lost]);
             let out = cx.ok(op, "revoke the phone with its cut")?;
+            if !out.stdout.contains("encryption key rotated; ") {
+                return Err(format!(
+                    "the revocation did not say the encryption key rotated: {}",
+                    out.stdout
+                ));
+            }
+            let (after, _) = cx.enc_listed("laptop", NS)?;
+            if after == before {
+                return Err(format!(
+                    "v{} still lists the encryption key {before}; a revoking version rotates it",
+                    v0 + 1
+                ));
+            }
+            cx.evidence(&format!(
+                "v{} rotates the encryption key {before} -> {after}",
+                v0 + 1
+            ));
             cx.expect_version("laptop", NS, v0 + 1)?;
             let listed: Vec<&str> = out
                 .stdout
@@ -1187,7 +1206,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 ));
             }
             cx.evidence(&format!("the laptop lists {phone}: {state}"));
-            Ok(())
+            Ok(after)
         },
     )?;
     sc.step(
@@ -1215,10 +1234,17 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
 
-    sc.step("the laptop is back: the tab adopts the revocation", |cx| {
-        drop(laptop_tab);
-        cx.wait_version("tab", NS, v0 + 1, CONVERGE).map(|_| ())
-    })?;
+    sc.step(
+        "the laptop is back: the tab adopts the revocation and opens the new encryption key's \
+         grant",
+        |cx| {
+            drop(laptop_tab);
+            cx.wait_version("tab", NS, v0 + 1, CONVERGE)?;
+            cx.wait_enc_held("tab", &rotated, CONVERGE)?;
+            cx.evidence(&format!("the tab holds the new encryption key {rotated}"));
+            Ok(())
+        },
+    )?;
     sc.step(
         "the tab withdraws every thief note, each reported to its watch as withdrawn by the \
          cut of the phone's key and none left as its value",
@@ -1308,6 +1334,14 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             }
             let full = full.unwrap_or_default();
             cx.evidence(&format!("the phone's offline note: {full}"));
+            // The tab holds the new key already (above): no grant of it is
+            // sealed to the phone's revoked key.
+            if cx.holds_enc("phone", &rotated) {
+                return Err(format!(
+                    "the revoked phone holds the new encryption key {rotated}"
+                ));
+            }
+            cx.evidence(&format!("the phone opens no grant of {rotated}"));
             Ok(full)
         },
     )?;

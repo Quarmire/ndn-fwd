@@ -294,7 +294,7 @@ pub const CACHED_PAGE: u64 = 200;
 /// recovery kits of each prefix (empty on a device that is no main device)
 /// and the keys whose authority over data ended that it should end.
 pub fn read_roots(pib: &Path) -> Result<Vec<RootFacts>, Failure> {
-    use ndn_namespace::root::{end_keys, key, kit};
+    use ndn_namespace::root::{enc, end_keys, key, kit};
     let statuses = key::open(pib, crate::keeper::process())?.status(None)?;
     if statuses.is_empty() {
         return Ok(Vec::new());
@@ -318,6 +318,10 @@ pub fn read_roots(pib: &Path) -> Result<Vec<RootFacts>, Failure> {
             let notice = pending.and_then(|p| {
                 end_keys::data_requires_cut_notice(&p.namespace, &p.data_requires_cut)
             });
+            let enc = match enc::status(pib, crate::keeper::process(), Some(&status.namespace)) {
+                Ok(s) => s.describe(),
+                Err(e) => format!("encryption key not read: {e}"),
+            };
             RootFacts {
                 namespace: status.namespace.to_string(),
                 key: status.key.to_string(),
@@ -338,6 +342,7 @@ pub fn read_roots(pib: &Path) -> Result<Vec<RootFacts>, Failure> {
                     .unwrap_or_default(),
                 ending,
                 notice,
+                enc,
             }
         })
         .collect())

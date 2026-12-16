@@ -390,6 +390,18 @@ fn pair_and_approve(
         return Err(format!("`ndn-fwd pair` did not say {node} enrolled: {out}"));
     }
     cx.evidence(&format!("{node} holds {cert}"));
+    // An admin or member gets the person encryption key in the SUCCESS it
+    // pairs with (a node gets none).
+    if matches!(role, "admin" | "member") {
+        let (key, _) = cx.enc_listed("laptop", ns)?;
+        if !cx.holds_enc(node, &key) {
+            return Err(format!(
+                "{node} paired as {role} but does not hold the encryption key {key} (holds {:?})",
+                cx.enc_held(node)
+            ));
+        }
+        cx.evidence(&format!("{node} holds the encryption key {key}"));
+    }
     Ok(())
 }
 

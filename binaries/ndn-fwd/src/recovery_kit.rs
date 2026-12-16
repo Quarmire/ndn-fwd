@@ -33,7 +33,7 @@ use ndn_packet::Name;
 
 use crate::onboard::{flag, pib_dir, positionals};
 use crate::root_host::{
-    Secrets, daemon, handed_text, listed, namespace_arg, print_keys_to_end, render,
+    Secrets, daemon, handed_text, listed, namespace_arg, print_enc, print_keys_to_end, render,
 };
 
 /// A kit named on the command line: `words`, `yubikey` (the token and slot
@@ -72,11 +72,12 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         Some("revoke") => revoke(args).await,
         other => bail!(
             "unknown `ndn-fwd recovery-kit` command {other:?}; usage: ndn-fwd recovery-kit \
-             create --format words|file|yubikey [--out <path>] [--namespace <prefix>] | list \
-             [--namespace <prefix>] | check words|yubikey|<kit-file> [--namespace <prefix>] | \
-             refresh <kit-file> | revoke <recovery-key-name> [--namespace <prefix>] (each takes \
-             --pib <dir> or -c <config>; --namespace names the trusted prefix when the PIB holds \
-             several roots)"
+             create --format words|file|yubikey [--out <path>] [--escrow] [--namespace <prefix>] \
+             | list [--namespace <prefix>] | check words|yubikey|<kit-file> [--namespace \
+             <prefix>] | refresh <kit-file> | revoke <recovery-key-name> [--namespace <prefix>] \
+             (each takes --pib <dir> or -c <config>; --namespace names the trusted prefix when \
+             the PIB holds several roots; --escrow, word and file kits only, lists an escrow key \
+             that opens everything sealed to you)"
         ),
     }
 }
@@ -93,6 +94,12 @@ fn create_refused(e: RootError) -> anyhow::Error {
         return render(e).context("no recovery kit was added; the trust context is unchanged");
     }
     render(e)
+}
+
+/// The warning a kit made with escrow (listing `escrow`) prints: exactly
+/// ndn-namespace's text for its format.
+fn escrow_line(format: KitFormat, escrow: Option<&Name>) -> Option<&'static str> {
+    escrow.and(ndn_namespace::root::enc::escrow_warning(format))
 }
 
 async fn create(args: &[String]) -> Result<()> {
@@ -125,6 +132,7 @@ async fn create(args: &[String]) -> Result<()> {
             out: out.clone(),
             yubikey,
             replace_slot: args.iter().any(|a| a == "--replace-slot"),
+            escrow: args.iter().any(|a| a == "--escrow"),
         },
         ndn_namespace::root::end_keys::Ending::none(),
         &daemon,
@@ -142,6 +150,8 @@ async fn create(args: &[String]) -> Result<()> {
         version,
         root_key,
         handed,
+        escrow,
+        enc,
         ..
     } = created;
     let handed = match handed {
@@ -164,6 +174,9 @@ async fn create(args: &[String]) -> Result<()> {
     println!("recovery_key   = {key}");
     println!("fingerprint    = {}", hex(&fingerprint));
     println!("kit            = {location}");
+    if let Some(escrow) = &escrow {
+        println!("escrow_key     = {escrow}");
+    }
     match &handed {
         Some((handed, kits)) => {
             println!(
@@ -188,7 +201,12 @@ async fn create(args: &[String]) -> Result<()> {
             );
         }
     }
+    print_enc(enc.as_ref());
     println!();
+    if let Some(warning) = escrow_line(format, escrow.as_ref()) {
+        println!("{warning}");
+        println!();
+    }
     match format {
         KitFormat::Words => {
             let seed = words.as_ref().expect("a word kit has a seed");
@@ -416,6 +434,7 @@ async fn revoke(args: &[String]) -> Result<()> {
         handed_text(&revoked.handed_over, &daemon, revoked.version, &pib_dir)
     );
     println!("recovery_kits  = {}", revoked.recovery_kits);
+    print_enc(revoked.enc.as_ref());
     println!();
     println!("# The kit is no longer an anchor and its key is revoked: once a node holds");
     println!(
@@ -424,4 +443,50 @@ async fn revoke(args: &[String]) -> Result<()> {
     );
     print_keys_to_end(&pib_dir);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ndn_namespace::root::enc::{FILE_KIT_ESCROW_WARNING, WORD_KIT_ESCROW_WARNING};
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_escrow_kit_prints_exactly_the_namespace_warning() {
+        let escrow: Name = "/home/bob/32=enc/ESCROW/ab".parse().unwrap();
+        assert_eq!(
+            escrow_line(KitFormat::Words, Some(&escrow)),
+            Some(WORD_KIT_ESCROW_WARNING)
+        );
+        assert_eq!(
+            escrow_line(KitFormat::File, Some(&escrow)),
+            Some(FILE_KIT_ESCROW_WARNING)
+        );
+        assert_eq!(escrow_line(KitFormat::Words, None), None);
+        assert_eq!(escrow_line(KitFormat::File, None), None);
+    }
+
+    #[tokio::test]
+    async fn a_yubikey_kit_with_escrow_is_refused_with_why_and_next_step() {
+        let pib = tempfile::tempdir().unwrap();
+        let pib_arg = pib.path().display().to_string();
+        let e = create(&args(&[
+            "recovery-kit",
+            "create",
+            "--format",
+            "yubikey",
+            "--escrow",
+            "--pib",
+            &pib_arg,
+        ]))
+        .await
+        .expect_err("a YubiKey kit takes no escrow");
+        let text = format!("{e:#}");
+        assert!(text.contains("YubiKey kit holds no seed"), "{text}");
+        assert!(text.contains("make a word or file kit"), "{text}");
+        assert!(text.contains("nothing was made"), "{text}");
+    }
 }

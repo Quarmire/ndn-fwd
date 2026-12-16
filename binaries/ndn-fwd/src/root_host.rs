@@ -162,6 +162,15 @@ pub(crate) fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The person encryption key's rotation a version made, as every root
+/// command that signs one says it ("encryption key rotated; `<n>` grants",
+/// or the first key's note); nothing when the version rotated none.
+pub(crate) fn print_enc(enc: Option<&ndn_namespace::root::enc::EncRotated>) {
+    if let Some(enc) = enc {
+        println!("encryption     = {}", enc.describe());
+    }
+}
+
 /// The keys whose authority over Data ended (lapsed keys of a role in
 /// DataRequiresCut, replaced keys)
 /// that the held versions of the roots in the PIB at `pib_dir` do not

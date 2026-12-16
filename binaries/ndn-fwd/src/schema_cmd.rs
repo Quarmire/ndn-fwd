@@ -65,8 +65,8 @@ use ndn_packet::Name;
 use crate::end_keys::confirmed;
 use crate::onboard::{flag, pib_dir, positionals};
 use crate::root_host::{
-    Secrets, daemon, ending_text, handed_text, listed, namespace_arg, now_ms, print_keys_to_end,
-    render, render_before_signing,
+    Secrets, daemon, ending_text, handed_text, listed, namespace_arg, now_ms, print_enc,
+    print_keys_to_end, render, render_before_signing,
 };
 
 const USAGE: &str = "usage: ndn-fwd schema show [-c <config>] [--pib <dir>] [--namespace <ns>]\n       \
@@ -417,6 +417,7 @@ async fn update(args: &[String]) -> Result<()> {
         "handed_over    = {}",
         handed_text(&updated.handed_over, &daemon, version, &pib_dir)
     );
+    print_enc(updated.enc.as_ref());
     println!();
     if change.changes_hint() {
         println!("# The trust context now states the enrollment policy the CA of {namespace}");
@@ -582,6 +583,7 @@ async fn data_requires_cut(args: &[String]) -> Result<()> {
         "handed_over    = {}",
         handed_text(&set.handed_over, &daemon, version, &pib_dir)
     );
+    print_enc(set.enc.as_ref());
     println!();
     println!("# Once a node holds v{version}, Data a key of a listed role signs is accepted only");
     println!("# while a certificate of the key is valid by the node's clock, or once the root");
@@ -720,6 +722,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await;
         assert!(matches!(poll, Ok(ApprovalPoll::Pending(_))), "{poll:?}");
@@ -777,6 +780,7 @@ mod tests {
             None,
             true,
             &ndn_cert::KeysToEnd::default(),
+            None,
         )
         .await
         .unwrap()
@@ -821,6 +825,7 @@ mod tests {
             plan.relays.as_deref(),
             false,
             &ndn_cert::KeysToEnd::default(),
+            None,
         )
         .await
         .unwrap()
@@ -875,6 +880,7 @@ mod tests {
             &held,
             &[ndn_cert::roles::Role::Guest],
             &ndn_cert::KeysToEnd::default(),
+            None,
         )
         .await
         .unwrap()

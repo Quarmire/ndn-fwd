@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 
 use ndn_cert::report::{DataVerdict, MembershipRelation};
-use ndn_cert::{InviteRequest, InviteState, KitFormat};
+use ndn_cert::{InviteRequest, InviteState};
 use ndn_namespace::root::SecretKind;
 use ndn_packet::Name;
 use ndn_tui::app::{Command, Effect, Key, Modal, Msg, Screen, Section};
@@ -620,14 +620,31 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     )?;
 
     let kit_words = sc.step(
-        "make a words recovery kit in the main device's TUI: the words shown once",
+        "make a words recovery kit with escrow in the main device's TUI: the kit form's \
+         escrow toggle hides the security key and shows the warning; the words are shown \
+         once, and the root view then says escrow on",
         |cx| {
+            let warning = ndn_namespace::root::enc::WORD_KIT_ESCROW_WARNING;
+            desk.app.screen = Screen::Prefix(NS.into());
+            desk.handle(Msg::Key(Key::Char('k')));
+            let off = ui::render_text(&desk.app, 120, 40);
+            if !off.contains("YubiKey") || off.contains(warning) {
+                return Err(format!("the kit form with escrow off:\n{off}"));
+            }
+            desk.handle(Msg::Key(Key::Char('e')));
+            let on = ui::render_text(&desk.app, 120, 40);
+            if on.contains("YubiKey") || !on.contains(warning) {
+                return Err(format!(
+                    "the kit form with escrow on shows the security key or lacks the \
+                     warning:\n{on}"
+                ));
+            }
+            cx.evidence(&format!(
+                "escrow on: the security key is hidden; warns {warning}"
+            ));
+            capture(cx, &desk, "kit-escrow", 120, 40)?;
             let words = rt.block_on(async {
-                desk.execute(vec![Effect::Run(Command::Root(RootOp::KitCreate {
-                    namespace: name(NS),
-                    format: KitFormat::Words,
-                    out: None,
-                }))]);
+                desk.handle(Msg::Key(Key::Char('w')));
                 let made = answer_secrets(
                     &mut desk,
                     |_| ROOT_PASS.into(),
@@ -642,6 +659,16 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             capture(cx, &desk, "kit-words", 100, 24)?;
             desk.handle(Msg::Key(Key::Enter));
             cx.expect_version("root", NS, v1 + 2)?;
+            let shown = rt.block_on(desk.settle(Duration::from_secs(20), |app| {
+                app.model
+                    .root_of(NS)
+                    .is_some_and(|r| r.enc.ends_with("escrow on"))
+            }));
+            let screen = ui::render_text(&desk.app, 120, 40);
+            if !shown || !screen.contains("escrow on") {
+                return Err(format!("the root view does not say escrow on:\n{screen}"));
+            }
+            cx.evidence("the root view says escrow on");
             Ok(words)
         },
     )?;

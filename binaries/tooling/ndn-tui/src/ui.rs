@@ -600,6 +600,7 @@ fn draw_prefix(f: &mut Frame, app: &App, ns: &str, area: Rect) {
                 ))
             },
         ]));
+        about.push(Line::from(format!("{}.", root.enc)));
         if app.details {
             about.push(Line::from(Span::styled(
                 format!("main key {} at {}", root.key, root.location),
@@ -1612,10 +1613,17 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
             namespace,
             action,
             path,
+            escrow,
         } => {
+            use ndn_namespace::root::enc::escrow_warning;
             let verb = match action {
                 KitAction::Create => "Make a recovery kit for",
                 KitAction::Check => "Check a recovery kit of",
+            };
+            let making = *action == KitAction::Create;
+            let escrow = making && *escrow;
+            let warn = |format: KitFormat| {
+                escrow_warning(format).map(|w| Line::from(Span::styled(w, Style::new().fg(WARN))))
             };
             let mut text = vec![
                 Line::from(format!("{verb} {namespace}.")),
@@ -1625,21 +1633,46 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
             match path {
                 Some(p) => {
                     text.push(field("Kit file", format!("{}▏", p.text), true));
+                    if making {
+                        text.push(Line::from(if escrow { "escrow on" } else { "escrow off" }));
+                    }
+                    if escrow {
+                        text.extend(warn(KitFormat::File));
+                    }
                     text.push(Line::from(""));
                     text.push(Line::from(Span::styled("Enter go · Esc cancel", bold())));
                 }
                 None => {
                     text.push(Line::from("w  24 recovery words (write them down)"));
+                    if escrow {
+                        text.extend(warn(KitFormat::Words));
+                    }
                     text.push(Line::from("f  a file protected by a passphrase"));
-                    text.push(Line::from("h  a key on a second security key (YubiKey)"));
+                    if escrow {
+                        text.extend(warn(KitFormat::File));
+                    } else {
+                        // A security key takes no escrow: no choice with it on.
+                        text.push(Line::from("h  a key on a second security key (YubiKey)"));
+                    }
+                    if making {
+                        text.push(Line::from(format!(
+                            "e  escrow {}: anything sealed to you can be opened with the kit",
+                            if escrow { "on" } else { "off" }
+                        )));
+                    }
                     text.push(Line::from(""));
                     text.push(Line::from(Span::styled(
-                        "w / f / h choose · Esc cancel",
+                        match (making, escrow) {
+                            (true, true) => "w / f choose · e escrow · Esc cancel",
+                            (true, false) => "w / f / h choose · e escrow · Esc cancel",
+                            (false, _) => "w / f / h choose · Esc cancel",
+                        },
                         bold(),
                     )));
                 }
             }
-            dialog(f, "Recovery kit", Text::from(text), width, 10);
+            let height = u16::try_from(text.len() + 2).unwrap_or(u16::MAX);
+            dialog(f, "Recovery kit", Text::from(text), width, height);
         }
         Modal::RevokeKit { namespace, key } => {
             let text = vec![

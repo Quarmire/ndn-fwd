@@ -32,7 +32,9 @@ pub(crate) async fn apply_update(
     ndn_namespace::keep::apply_update(&admin.ns, wire).await
 }
 
-/// Check every held context every `period_secs` (0: never), until `cancel`.
+/// Check every held context every `period_secs` (0: never), and that this
+/// device holds each namespace's current person encryption key
+/// ([`ndn_namespace::enc_device::ensure_current`]), until `cancel`.
 pub(crate) fn spawn_periodic(
     admin: Arc<TrustAdmin>,
     period_secs: u64,
@@ -48,12 +50,24 @@ pub(crate) fn spawn_periodic(
         return;
     }
     tracing::info!(target: "security", period_secs, "refreshing held trust contexts periodically");
-    ndn_namespace::refresh::spawn_periodic(
-        Arc::clone(&admin.ns),
-        Duration::from_secs(period_secs),
-        cancel,
-        tasks,
-    );
+    let period = Duration::from_secs(period_secs);
+    ndn_namespace::refresh::spawn_periodic(Arc::clone(&admin.ns), period, cancel.clone(), tasks);
+    tasks.spawn(async move {
+        loop {
+            for (namespace, refused) in ndn_namespace::enc_device::ensure_current(&admin.ns).await {
+                tracing::warn!(
+                    target: "security",
+                    %namespace,
+                    "the current person encryption key is not held: {refused}; asked again at \
+                     the next refresh"
+                );
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(period) => {}
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -117,7 +131,9 @@ mod tests {
             root.as_ref(),
             &node.context_data,
             &kit,
+            None,
             &ndn_cert::KeysToEnd::default(),
+            None,
         )
         .await
         .unwrap();
@@ -147,7 +163,9 @@ mod tests {
             root.as_ref(),
             &node.context_data,
             &other_kit,
+            None,
             &ndn_cert::KeysToEnd::default(),
+            None,
         )
         .await
         .unwrap();

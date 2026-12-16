@@ -324,6 +324,7 @@ fn sign_old_namespace_version(cx: &mut Cx<'_>) -> StepResult<u64> {
             None,
             true,
             &ndn_cert::KeysToEnd::default(),
+            None,
         )
         .await
         .map_err(err)?

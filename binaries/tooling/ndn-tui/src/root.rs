@@ -145,11 +145,13 @@ pub enum RootOp {
     /// a cut file is given for (each the file the data host wrote for it).
     EndKeys { namespace: Name, cuts: Vec<PathBuf> },
     /// Make a recovery kit: 24 words, a sealed file at `out`, or a key on a
-    /// second security key.
+    /// second security key; `escrow` lists an escrow key derived from a
+    /// word or file kit's seed.
     KitCreate {
         namespace: Name,
         format: KitFormat,
         out: Option<PathBuf>,
+        escrow: bool,
     },
     /// Open a kit and check it is a recovery kit of the held version.
     KitCheck { namespace: Name, spec: KitSpecArg },
@@ -628,6 +630,7 @@ pub async fn run(
             namespace,
             format,
             out,
+            escrow,
         } => {
             let done = kit::create(
                 KitRequest {
@@ -638,6 +641,7 @@ pub async fn run(
                     out,
                     yubikey: security_key_kit(),
                     replace_slot: false,
+                    escrow,
                 },
                 Ending::none(),
                 &device,

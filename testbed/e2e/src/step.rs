@@ -333,6 +333,68 @@ impl Cx<'_> {
         self.w.certs(node)
     }
 
+    /// `ndn-fwd status` of `node`'s PIB: a harness inspection.
+    fn status_of(&mut self, node: &str) -> Out {
+        let pib = self.w.node(node).pib().display().to_string();
+        let op = self.tool("ndn-fwd").args(["status", "--pib", &pib]);
+        self.exec(op)
+    }
+
+    /// The id of the person encryption key the version of `ns` held by
+    /// `node` (its root device) lists, and whether escrow is on: its
+    /// `ndn-fwd status` line `encryption = <ns>: encryption key <id>,
+    /// escrow on|off`.
+    pub fn enc_listed(&mut self, node: &str, ns: &str) -> StepResult<(String, bool)> {
+        let out = self.status_of(node);
+        let prefix = format!("{ns}: ");
+        let line = out
+            .kv_all("encryption")
+            .into_iter()
+            .find_map(|v| v.strip_prefix(&prefix).map(str::to_owned))
+            .ok_or_else(|| format!("{node}'s status shows no encryption line of {ns}"))?;
+        let (key, escrow) = line
+            .strip_prefix("encryption key ")
+            .and_then(|rest| rest.split_once(", escrow "))
+            .ok_or_else(|| format!("{node}: {ns} lists no encryption key: {line}"))?;
+        self.note(&format!("{node}: {ns} lists {line}"));
+        Ok((key.to_owned(), escrow == "on"))
+    }
+
+    /// The names of the person encryption keys `node` holds (its
+    /// `ndn-fwd status` lines `enc_key_held = <name>`).
+    pub fn enc_held(&mut self, node: &str) -> Vec<String> {
+        self.status_of(node).kv_all("enc_key_held")
+    }
+
+    /// Whether `node` holds the person encryption key `<id>`.
+    pub fn holds_enc(&mut self, node: &str, id: &str) -> bool {
+        let suffix = format!("/{id}");
+        self.enc_held(node).iter().any(|k| k.ends_with(&suffix))
+    }
+
+    /// Wait until `node` holds the person encryption key `<id>` (its grant
+    /// is fetched and opened by its refresh).
+    pub fn wait_enc_held(&mut self, node: &str, id: &str, within: Duration) -> StepResult<()> {
+        let start = Instant::now();
+        loop {
+            if self.holds_enc(node, id) {
+                self.note(&format!(
+                    "{node} holds encryption key {id} after {:.2}s",
+                    start.elapsed().as_secs_f64()
+                ));
+                return Ok(());
+            }
+            if start.elapsed() > within {
+                return Err(format!(
+                    "{node}: does not hold encryption key {id} after {}s (holds {:?})",
+                    within.as_secs(),
+                    self.enc_held(node)
+                ));
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+
     /// Start `ndn-put` on `node`'s daemon serving `content` under `name`,
     /// signed by `identity` from `pib` (default: the node's PIB and its
     /// default identity). Ready once a local fetch returns it.

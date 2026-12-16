@@ -177,8 +177,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
 
-    let new_root = sc.step(
-        "the relay recovers with kit 1: --old-root compromised (the old root still answers)",
+    let old_enc = sc.step("the old root lists the person encryption key", |cx| {
+        cx.enc_listed("root", NS).map(|(key, _)| key)
+    })?;
+    let (new_root, new_enc) = sc.step(
+        "the relay recovers with kit 1: --old-root compromised (the old root still answers); \
+         the recovery version rotates the encryption key and revokes the old one",
         |cx| {
             cx.concept("root device compromised (keeps running)");
             let op = cx
@@ -212,7 +216,20 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             {
                 return Err("the old root's daemon is not running".into());
             }
-            root_info(&out)
+            if !out.stdout.contains("encryption key rotated; ") {
+                return Err(format!(
+                    "the recovery did not say the encryption key rotated: {}",
+                    out.stdout
+                ));
+            }
+            let (new_enc, _) = cx.enc_listed("relay", NS)?;
+            if new_enc == old_enc {
+                return Err(format!(
+                    "the recovered version still lists the old root's encryption key {old_enc}"
+                ));
+            }
+            cx.evidence(&format!("v5 rotates {old_enc} -> {new_enc}"));
+            Ok((root_info(&out)?, new_enc))
         },
     )?;
     sc.step(
@@ -234,8 +251,19 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         |cx| mint(cx, "relay", NS, &new_root.fp, 1, Some("2h")),
     )?;
     sc.step(
-        "phone adopts the recovered version by periodic refresh",
-        |cx| cx.wait_version("phone", NS, 5, SHORT).map(|_| ()),
+        "phone adopts the recovered version by periodic refresh and opens the new encryption \
+         key's grant (the new root's start-up catch-up); the old root does not hold it",
+        |cx| {
+            cx.wait_version("phone", NS, 5, SHORT)?;
+            cx.wait_enc_held("phone", &new_enc, SHORT)?;
+            if cx.holds_enc("root", &new_enc) {
+                return Err(format!(
+                    "the old root holds the new encryption key {new_enc}"
+                ));
+            }
+            cx.evidence(&format!("the phone holds {new_enc}; the old root does not"));
+            Ok(())
+        },
     )?;
     let doc2 = content(6_000, 22);
     sc.step(

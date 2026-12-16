@@ -71,7 +71,7 @@ use ndn_security::RevocationCut;
 
 use crate::onboard::{flag, hex_lower, pib_dir, positionals};
 use crate::root_host::{
-    Secrets, daemon, handed_text, namespace_arg, now_ms, print_keys_to_end, render,
+    Secrets, daemon, handed_text, namespace_arg, now_ms, print_enc, print_keys_to_end, render,
     render_before_signing,
 };
 
@@ -417,6 +417,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         "handed_over    = {}",
         handed_text(&revoked.handed_over, &daemon, version, &pib_dir)
     );
+    print_enc(revoked.enc.as_ref());
     println!();
     println!("# The CA of {namespace} never certifies these keys again once its daemon holds");
     println!("# v{version}, and the device name is free to enroll again with a new key. Every");
@@ -501,7 +502,7 @@ mod tests {
         let plan = plan(root_dev, None, name, None, cut).unwrap();
         let root = plan.root.store.signer(None).await.unwrap();
         let cuts: Vec<RevocationCut> = plan.cut.iter().map(|f| f.cut.clone()).collect();
-        ndn_cert::bump_context_revoking(root.as_ref(), &plan.root.data, &plan.keys, &cuts)
+        ndn_cert::bump_context_revoking(root.as_ref(), &plan.root.data, &plan.keys, &cuts, None)
             .await
             .unwrap()
             .unwrap()

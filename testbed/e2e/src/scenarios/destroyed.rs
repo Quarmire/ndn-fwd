@@ -114,16 +114,46 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         cx.fetch_ok("relay", &n("/member/phone/doc1"), &doc1)
     })?;
 
-    let words = sc.step("create a words recovery kit (root passphrase)", |cx| {
-        let op = cx
-            .tool("ndn-fwd")
-            .args(["recovery-kit", "create", "--format", "words", "-c"])
-            .arg(cx.w.node("root").cfg_arg())
-            .env("NDN_ROOT_PASSPHRASE", ROOT_PASS);
-        let out = cx.ok(op, "recovery-kit create words")?;
-        cx.expect_version("root", NS, 2)?;
-        words(&out)
-    })?;
+    let (words, old_enc) = sc.step(
+        "create a words recovery kit with escrow (root passphrase): it prints the escrow \
+         warning, and the root lists escrow on",
+        |cx| {
+            let (old_enc, escrow) = cx.enc_listed("root", NS)?;
+            if escrow {
+                return Err(format!("{NS} lists escrow before any kit was made with it"));
+            }
+            let op = cx
+                .tool("ndn-fwd")
+                .args([
+                    "recovery-kit",
+                    "create",
+                    "--format",
+                    "words",
+                    "--escrow",
+                    "-c",
+                ])
+                .arg(cx.w.node("root").cfg_arg())
+                .env("NDN_ROOT_PASSPHRASE", ROOT_PASS);
+            let out = cx.ok(op, "recovery-kit create words --escrow")?;
+            cx.expect_version("root", NS, 2)?;
+            let warning = ndn_namespace::root::enc::WORD_KIT_ESCROW_WARNING;
+            if !out.stdout.lines().any(|l| l.trim() == warning) {
+                return Err(format!(
+                    "the escrow kit did not print the warning {warning:?}: {}",
+                    out.stdout
+                ));
+            }
+            cx.evidence(&format!("the kit warns: {warning}"));
+            let (listed, escrow) = cx.enc_listed("root", NS)?;
+            if !escrow || listed != old_enc {
+                return Err(format!(
+                    "after the escrow kit {NS} lists {listed} with escrow {escrow}; expected \
+                     {old_enc} with escrow on"
+                ));
+            }
+            Ok((words(&out)?, old_enc))
+        },
+    )?;
     let kit = sc.world.dir.join("rd-file.kit");
     sc.step(
         "create a file recovery kit (root passphrase, kit passphrase)",
@@ -253,7 +283,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     let new_root = sc.step(
-        "the relay recovers with the words: --old-root destroyed --from-held",
+        "the relay recovers with the words: --old-root destroyed --from-held; the recovery \
+         rotates the encryption key and the escrow opens the old one on the relay",
         |cx| {
             let op = recover_op(cx, true);
             let out = cx.ok(op, "recover")?;
@@ -262,6 +293,28 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             if info.fp == root.fp {
                 return Err("the namespace's fingerprint did not change".into());
             }
+            if !out.stdout.contains("encryption key rotated; ") {
+                return Err(format!(
+                    "the recovery did not say the encryption key rotated: {}",
+                    out.stdout
+                ));
+            }
+            let (new_enc, _) = cx.enc_listed("relay", NS)?;
+            if new_enc == old_enc {
+                return Err(format!(
+                    "the recovery still lists the encryption key {old_enc}"
+                ));
+            }
+            if !cx.holds_enc("relay", &old_enc) {
+                return Err(format!(
+                    "the relay never held the old encryption key {old_enc} and the escrow kit \
+                     did not recover it (holds {:?})",
+                    cx.enc_held("relay")
+                ));
+            }
+            cx.evidence(&format!(
+                "the relay holds the old key {old_enc} (escrow) and lists {new_enc}"
+            ));
             Ok(info)
         },
     )?;

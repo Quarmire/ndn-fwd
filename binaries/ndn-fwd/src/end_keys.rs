@@ -41,8 +41,8 @@ use ndn_namespace::root::revoke::format_when;
 use crate::onboard::{flag_values, pib_dir};
 use crate::revoke::{cut_refused, cut_text, print_left_out, read_cut_file};
 use crate::root_host::{
-    Secrets, daemon, ending_text, handed_text, namespace_arg, now_ms, print_keys_to_end, render,
-    render_before_signing,
+    Secrets, daemon, ending_text, handed_text, namespace_arg, now_ms, print_enc, print_keys_to_end,
+    render, render_before_signing,
 };
 
 /// The notices `ndn-fwd status` prints under the roots it holds
@@ -86,8 +86,47 @@ fn own_lapse_lines(
     )
 }
 
+/// What `ndn-fwd status` says of the person encryption keys: for each root
+/// held, the key its held version lists and whether escrow is on
+/// ([`ndn_namespace::root::enc::EncStatus::describe`]); then the person and
+/// escrow keys this device holds (delivery keys are not listed).
+fn enc_lines(pib_dir: &Path, pending: &[end_keys::Pending]) -> Vec<String> {
+    let mut lines: Vec<String> = pending
+        .iter()
+        .map(|ns| {
+            let said = match ndn_namespace::root::enc::status(
+                pib_dir,
+                crate::keeper::process(),
+                Some(&ns.namespace),
+            ) {
+                Ok(status) => status.describe(),
+                Err(e) => format!("not read: {}", render(e)),
+            };
+            format!("encryption     = {}: {said}", ns.namespace)
+        })
+        .collect();
+    let held = ndn_security::FilePib::open(pib_dir, crate::keeper::process())
+        .map_err(|e| e.to_string())
+        .and_then(|pib| {
+            ndn_security::EncKeys::open(std::sync::Arc::new(pib))
+                .held()
+                .map_err(|e| e.to_string())
+        });
+    match held {
+        Ok(held) => lines.extend(
+            held.into_iter()
+                .map(|(name, _)| name.to_string())
+                .filter(|n| n.contains("/32=enc/KEY/") || n.contains("/32=enc/ESCROW/"))
+                .map(|n| format!("enc_key_held   = {n}")),
+        ),
+        Err(e) => lines.push(format!("enc_key_held   = ? (not read: {e})")),
+    }
+    lines
+}
+
 /// `ndn-fwd status`: the roots this PIB holds, their held versions, the
-/// keys to end, and this device's own keys whose certificates lapsed.
+/// keys to end, the person encryption keys, and this device's own keys
+/// whose certificates lapsed.
 pub(crate) fn run_status(args: &[String]) -> Result<()> {
     let pib_dir = pib_dir(args)?;
     let now = now_ms();
@@ -107,6 +146,9 @@ pub(crate) fn run_status(args: &[String]) -> Result<()> {
     }
     for notice in status_notices(&pending) {
         println!("notice         = {notice}");
+    }
+    for line in enc_lines(&pib_dir, &pending) {
+        println!("{line}");
     }
     for line in own_lapse_lines(&pib_dir, &pending, now).map_err(render)? {
         println!("{line}");
@@ -212,6 +254,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         "handed_over    = {}",
         handed_text(&ended.handed_over, &daemon, ended.version, &pib_dir)
     );
+    print_enc(ended.enc.as_ref());
     println!("# Each key's packets its cut accepts stay accepted; everything else it signed is");
     println!("# refused. A genuine packet left out is re-admitted by its full name:");
     println!("#   ndn-fwd readmit <key> <full-name>");
@@ -296,6 +339,7 @@ mod tests {
             &held,
             &[Role::Guest],
             &ndn_cert::KeysToEnd::default(),
+            None,
         ))
         .unwrap()
         .expect("a change");

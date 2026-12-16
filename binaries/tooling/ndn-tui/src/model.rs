@@ -95,6 +95,10 @@ pub struct RootFacts {
     /// `DataRequiresCut`: what to say of it (the notice `ndn-fwd status`
     /// prints), naming the command that lists them all.
     pub notice: Option<String>,
+    /// The person encryption key the held version lists and whether escrow
+    /// is on, in ndn-namespace's words (`root::enc::EncStatus::describe`),
+    /// or why it could not be read.
+    pub enc: String,
 }
 
 impl RootFacts {
