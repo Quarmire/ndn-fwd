@@ -251,17 +251,17 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         |cx| mint(cx, "relay", NS, &new_root.fp, 1, Some("2h")),
     )?;
     sc.step(
-        "phone adopts the recovered version by periodic refresh and opens the new encryption \
-         key's grant (the new root's start-up catch-up); the old root does not hold it",
+        "phone adopts the recovered version by periodic refresh; the recovery revoked the old CA \
+         its certificate chains through, so it is granted no new encryption key until it enrolls \
+         again (personal-namespace.md §7); the old root does not hold the new key",
         |cx| {
             cx.wait_version("phone", NS, 5, SHORT)?;
-            cx.wait_enc_held("phone", &new_enc, SHORT)?;
             if cx.holds_enc("root", &new_enc) {
                 return Err(format!(
                     "the old root holds the new encryption key {new_enc}"
                 ));
             }
-            cx.evidence(&format!("the phone holds {new_enc}; the old root does not"));
+            cx.evidence(&format!("the old root does not hold {new_enc}"));
             Ok(())
         },
     )?;
@@ -313,7 +313,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     sc.step(
-        "phone enrolls again with the new invite (--force), approved at the new root",
+        "phone enrolls again with the new invite (--force), approved at the new root, and opens \
+         the new encryption key's grant",
         |cx| {
             let c = enroll_approved(
                 cx,
@@ -328,6 +329,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             if key(&c) == key(&old_cert) {
                 return Err(format!("re-enrollment certified the old key: {c}"));
             }
+            cx.wait_enc_held("phone", &new_enc, SHORT)?;
+            cx.evidence(&format!("the phone holds {new_enc}"));
             Ok(())
         },
     )?;

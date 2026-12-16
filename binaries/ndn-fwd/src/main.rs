@@ -1490,6 +1490,14 @@ async fn main() -> Result<()> {
     // --role admin|node`) the moment an admin decides (a held status
     // Interest at the CA per request), across restarts.
     enroll::spawn_status_watch(Arc::clone(&trust_admin), cancel.clone(), &tasks);
+    // Record the certificates of the namespaces' admin and member devices
+    // this node vouches for, so a root device recovered here grants them the
+    // person encryption key (stage 1d, owner answer 3).
+    ndn_namespace::enc_device::spawn_device_record(
+        Arc::clone(&trust_admin.ns),
+        cancel.clone(),
+        &tasks,
+    );
     // `ca list-approvals / approve / deny`: this node's CA's requests (its
     // local operator decides), and as an admin device those of the
     // namespaces it administers (decided with its admin key).
