@@ -93,10 +93,13 @@ fn start_secret_service(cx: &mut Cx<'_>) -> Result<String, String> {
     cx.w.producers.push(("secret-service".into(), proc));
     cx.w.bins.env = vec![("DBUS_SESSION_BUS_ADDRESS".into(), address.clone())];
     let probe = dir.join("probe-pib").display().to_string();
+    // A start-up bound for an outside daemon, not a correctness timer: the
+    // probe's success is the readiness signal. 20 s was missed once at the end
+    // of a loaded full run while the scenario passed alone three times.
     wait_for(
         cx,
         "the private Secret Service answers, unlocked",
-        Duration::from_secs(20),
+        Duration::from_secs(60),
         |cx| {
             let op = cx
                 .tool("ndn-fwd")
