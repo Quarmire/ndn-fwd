@@ -594,9 +594,14 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             ca_routed(cx, &ns, box_public)?;
             let routes = rib(cx, "relay", &n("/CA"))?;
             cx.evidence(&format!("relay rib {}: {routes:?}", n("/CA")));
-            if !rib(cx, "relay", &ns)?.is_empty() {
+            // The CA route carries the namespace itself toward the laptop, behind every
+            // real path (ndn-link §10, review D1), with no route anyone configured.
+            let to_laptop = quic_faces_from(cx, "relay", box_public)?;
+            let routes = rib(cx, "relay", &ns)?;
+            cx.evidence(&format!("relay rib {ns}: {routes:?}"));
+            if !routes.iter().any(|(face, _)| to_laptop.contains(face)) {
                 return Err(format!(
-                    "relay routes {ns} itself: no route was to be configured"
+                    "relay does not route {ns} toward the laptop beside its CA route"
                 ));
             }
             Ok(())
@@ -649,11 +654,6 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 "relay rib {} after it linked again: {routes:?}",
                 n("/CA")
             ));
-            if !rib(cx, "relay", &ns)?.is_empty() {
-                return Err(format!(
-                    "the relay routes {ns} itself: no route was to be configured"
-                ));
-            }
             Ok(())
         },
     )?;
