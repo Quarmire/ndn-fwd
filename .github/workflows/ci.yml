@@ -44,10 +44,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 6ee341b69f64ff08be144de2b183fb05f01d2031, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: d8fcca7171ef4eb6e93b21af0825345c57457893, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: b3f9b23eebbd8cec536b826c14c25304aa4c1b28, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d54f9aa1ddaaa68d3c55cca86c37461f57f380b9, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
         # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
-        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 55514d1bdf63ef1628b1db388d9d694baededc24, path: ndn-radio }
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 6c08a7ef643e9088d7bfc93eacdc82d94eee3830, path: ndn-radio }
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -89,10 +89,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 6ee341b69f64ff08be144de2b183fb05f01d2031, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: d8fcca7171ef4eb6e93b21af0825345c57457893, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: b3f9b23eebbd8cec536b826c14c25304aa4c1b28, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d54f9aa1ddaaa68d3c55cca86c37461f57f380b9, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@v4
         # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
         # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
-        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 55514d1bdf63ef1628b1db388d9d694baededc24, path: ndn-radio }
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 6c08a7ef643e9088d7bfc93eacdc82d94eee3830, path: ndn-radio }
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -128,10 +128,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 6ee341b69f64ff08be144de2b183fb05f01d2031, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: d8fcca7171ef4eb6e93b21af0825345c57457893, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: b3f9b23eebbd8cec536b826c14c25304aa4c1b28, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d54f9aa1ddaaa68d3c55cca86c37461f57f380b9, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@v4
         # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
         # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
-        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 55514d1bdf63ef1628b1db388d9d694baededc24, path: ndn-radio }
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 6c08a7ef643e9088d7bfc93eacdc82d94eee3830, path: ndn-radio }
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -163,10 +163,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 6ee341b69f64ff08be144de2b183fb05f01d2031, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: d8fcca7171ef4eb6e93b21af0825345c57457893, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: b3f9b23eebbd8cec536b826c14c25304aa4c1b28, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d54f9aa1ddaaa68d3c55cca86c37461f57f380b9, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -174,7 +174,7 @@ jobs:
       - uses: actions/checkout@v4
         # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
         # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
-        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 55514d1bdf63ef1628b1db388d9d694baededc24, path: ndn-radio }
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 6c08a7ef643e9088d7bfc93eacdc82d94eee3830, path: ndn-radio }
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -199,10 +199,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 6ee341b69f64ff08be144de2b183fb05f01d2031, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: d8fcca7171ef4eb6e93b21af0825345c57457893, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: b3f9b23eebbd8cec536b826c14c25304aa4c1b28, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d54f9aa1ddaaa68d3c55cca86c37461f57f380b9, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -210,7 +210,7 @@ jobs:
       - uses: actions/checkout@v4
         # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
         # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
-        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 55514d1bdf63ef1628b1db388d9d694baededc24, path: ndn-radio }
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 6c08a7ef643e9088d7bfc93eacdc82d94eee3830, path: ndn-radio }
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
@@ -235,10 +235,10 @@ jobs:
           fetch-depth: 0
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 6ee341b69f64ff08be144de2b183fb05f01d2031, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: d8fcca7171ef4eb6e93b21af0825345c57457893, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: b3f9b23eebbd8cec536b826c14c25304aa4c1b28, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d54f9aa1ddaaa68d3c55cca86c37461f57f380b9, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -246,7 +246,7 @@ jobs:
       - uses: actions/checkout@v4
         # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
         # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
-        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 55514d1bdf63ef1628b1db388d9d694baededc24, path: ndn-radio }
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 6c08a7ef643e9088d7bfc93eacdc82d94eee3830, path: ndn-radio }
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ndn-fwd
