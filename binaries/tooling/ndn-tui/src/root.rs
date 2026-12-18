@@ -511,6 +511,8 @@ pub async fn run(
                     recertify: Recertify::No,
                     keeper: crate::keeper::process(),
                     key_store: None,
+                    // `ndn-fwd recover --without-escrow` makes that choice.
+                    without_escrow: false,
                 },
                 &device,
                 secrets,

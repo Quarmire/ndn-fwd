@@ -480,7 +480,7 @@ USAGE:
                 [--root-store <store>] [--passphrase-file <path> | --pin-file <path>]
                 [--yubikey-slot 9c] [--yubikey-serial <n>]
                 [--touch-policy always|cached|never] [--replace-slot]
-                [-c <config>] [--pib <dir>] [--from-held]
+                [-c <config>] [--pib <dir>] [--from-held] [--without-escrow]
                 [--from network|held] [--endpoint <ip:port>]... [--kit-copy <version>]
                                           on a replacement device (its daemon
                                           using this PIB): fetch the

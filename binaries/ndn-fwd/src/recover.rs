@@ -252,6 +252,14 @@ fn refused(e: RootError) -> anyhow::Error {
             newest_detail(&e)
         );
     }
+    if e.is(code::ESCROW_GRANTS_MISSING) {
+        return anyhow::anyhow!(
+            "{}. If your Hub or another device that kept {namespace} cannot be reached, retry \
+             with --without-escrow: the recovery proceeds, and {}",
+            e.refusal.reason,
+            ndn_namespace::root::enc::WITHOUT_ESCROW_WARNING
+        );
+    }
     if e.is(code::RECOVER_ON_ROOT_DEVICE) {
         return anyhow::anyhow!(
             "this device holds the root of {namespace} (`ndn-fwd root-key status`): it is the \
@@ -382,6 +390,13 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     };
     let recertify = recertify_choice(args)?;
     let from_held = args.iter().any(|a| a == "--from-held");
+    let without_escrow = args.iter().any(|a| a == "--without-escrow");
+    if without_escrow {
+        eprintln!(
+            "warning: --without-escrow: {}",
+            ndn_namespace::root::enc::WITHOUT_ESCROW_WARNING
+        );
+    }
     let endpoints = flag_values(args, "--endpoint")
         .into_iter()
         .map(|e| {
@@ -408,6 +423,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             recertify,
             keeper: crate::keeper::process(),
             key_store: crate::onboard::key_store_arg(args)?,
+            without_escrow,
         },
         &daemon,
         &Secrets { args },
@@ -502,6 +518,12 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
                 |s| format!("written {} as the file says", ndn_cert::kit_written_date(s))
             )
         ),
+    }
+    if without_escrow {
+        println!(
+            "escrow         = not opened (--without-escrow): {}",
+            ndn_namespace::root::enc::WITHOUT_ESCROW_WARNING
+        );
     }
     println!(
         "trust_context  = v{} -> v{next} (signed by the recovery key; {})",
