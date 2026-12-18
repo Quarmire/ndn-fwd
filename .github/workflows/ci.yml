@@ -44,10 +44,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 0fe1762bd53a77e525aba1c7d15122b50967fc5f, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 8fa461a3d1c808ac478b1ed9c4f1dd939b04eccf, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: a46a408e814f00270481ffedcdcebc0f5e5a3c3c, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d5a37a0c584d4dffdcc6754174cbe6217c061d2b, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -89,10 +89,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 0fe1762bd53a77e525aba1c7d15122b50967fc5f, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 8fa461a3d1c808ac478b1ed9c4f1dd939b04eccf, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: a46a408e814f00270481ffedcdcebc0f5e5a3c3c, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d5a37a0c584d4dffdcc6754174cbe6217c061d2b, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -128,10 +128,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 0fe1762bd53a77e525aba1c7d15122b50967fc5f, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 8fa461a3d1c808ac478b1ed9c4f1dd939b04eccf, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: a46a408e814f00270481ffedcdcebc0f5e5a3c3c, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d5a37a0c584d4dffdcc6754174cbe6217c061d2b, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -163,10 +163,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 0fe1762bd53a77e525aba1c7d15122b50967fc5f, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 8fa461a3d1c808ac478b1ed9c4f1dd939b04eccf, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: a46a408e814f00270481ffedcdcebc0f5e5a3c3c, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d5a37a0c584d4dffdcc6754174cbe6217c061d2b, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -199,10 +199,10 @@ jobs:
         with: { path: ndn-fwd }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 0fe1762bd53a77e525aba1c7d15122b50967fc5f, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 8fa461a3d1c808ac478b1ed9c4f1dd939b04eccf, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: a46a408e814f00270481ffedcdcebc0f5e5a3c3c, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d5a37a0c584d4dffdcc6754174cbe6217c061d2b, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
@@ -235,10 +235,10 @@ jobs:
           fetch-depth: 0
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 0fe1762bd53a77e525aba1c7d15122b50967fc5f, path: ndn-rs }
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: 8fa461a3d1c808ac478b1ed9c4f1dd939b04eccf, path: ndn-rs }
       - uses: actions/checkout@v4
         # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
-        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: a46a408e814f00270481ffedcdcebc0f5e5a3c3c, path: ndn-ext }
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: d5a37a0c584d4dffdcc6754174cbe6217c061d2b, path: ndn-ext }
       - uses: actions/checkout@v4
         # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
         # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
