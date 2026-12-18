@@ -15,9 +15,10 @@ name: CI — ndn-fwd
 # Host compile jobs run the default-members set. (dioxus-demo moved to the
 # ndn-dashboard repo in P1, taking its wasm32 job and WebKitGTK deps with it.)
 
+# Work lands on the working branch first, so CI runs there too.
 on:
   push:
-    branches: [main]
+    branches: [main, fwd-config-strategy-choices]
   pull_request:
     branches: [main]
   workflow_dispatch:
