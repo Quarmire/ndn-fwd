@@ -124,9 +124,10 @@ fn answer(done: &Detail) -> ControlResponse {
 const RECOVERY_DIAL_WITHIN: Duration = Duration::from_secs(10);
 
 /// `dial-recovery`: link to the endpoint in `uri` as a first contact (a kit's
-/// Hub endpoint: no key to expect, the hello empty) and route only the RDR
-/// prefix of the namespace in `name` over it. Whoever answers is a stranger:
-/// what the recovery fetches there verifies on its own.
+/// Hub endpoint: no key to expect, the hello empty) and route the
+/// recovery's prefixes of the namespace in `name` over it
+/// ([`ndn_cert::recovery_prefixes`]). Whoever answers is a stranger: what
+/// the recovery fetches there verifies on its own.
 async fn dial_recovery(
     links: &Arc<Links>,
     params: &ControlParameters,
@@ -140,13 +141,12 @@ async fn dial_recovery(
     let namespace = params.name.clone().ok_or_else(missing)?;
     let given = params.uri.as_deref().ok_or_else(missing)?;
     let endpoint: std::net::SocketAddr = given.parse().map_err(|_| missing().with("uri", given))?;
-    let prefix = ndn_cert::rdr_prefix(&namespace);
     let reached = links
         .dial_first(
             namespace.clone(),
             endpoint,
             RECOVERY_DIAL_WITHIN,
-            vec![prefix],
+            ndn_cert::recovery_prefixes(&namespace),
         )
         .await
         .map_err(|e| {
