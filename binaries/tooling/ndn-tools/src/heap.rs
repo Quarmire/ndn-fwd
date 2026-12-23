@@ -170,7 +170,7 @@
 //! - `joining`: the spaces an offer's answer admitted this device to that do not list it
 //!   yet (`NodeHandle::joining`): `{"joining":[{"space","inviter","waiting_for",…,"why"}]}`,
 //!   `inviter` the namespace of the trust context held here, or "an inviter not yet trusted
-//!   (key <short digest>)"; `waiting_for` one of `not-open`, `creation`, `listing`
+//!   (key `<short digest>`)"; `waiting_for` one of `not-open`, `creation`, `listing`
 //!   (`writer`), `epoch-key`, `entry` (`device`, `seq`), `why` its sentence.
 //! - `join <code>`: join the space a code offers (its link, its words in double
 //!   quotes, or a short code: its tokens are one code): returns once this

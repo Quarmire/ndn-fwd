@@ -620,7 +620,7 @@ pub fn offers(listing: &OfferListing) -> Value {
 
 /// The `joining` answer: `{"joining":[{"space","inviter","waiting_for",…,"why"}]}`, the
 /// inviter as the namespace of the context held here, or "an inviter not yet trusted
-/// (key <short digest>)" — never a name it claims; `waiting_for` and its fields as
+/// (key `<short digest>`)" — never a name it claims; `waiting_for` and its fields as
 /// ndn-heap names them, `why` its sentence for `person`.
 pub fn joining(joins: &[Joining], person: &Name) -> Value {
     let listed: Vec<Value> = joins
