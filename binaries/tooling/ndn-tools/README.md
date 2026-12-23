@@ -123,7 +123,7 @@ ndn-sec anchor add /ndn/mysite/router1           # trust the identity's current 
 
 # One identity certifying another's key, each keeping its private key:
 ndn-sec certdump /ndn/mysite/router1 -o router1.req      # the self-signed certificate, base64
-ndn-sec certify router1.req --issuer /ndn/mysite -o router1.cert
+ndn-sec certify router1.req --identity /ndn/mysite/router1 --issuer /ndn/mysite -o router1.cert
 ndn-sec install router1.cert                     # back at router1
 ndn-sec install --anchor mysite.cert             # trust a certificate whose key is elsewhere
 ```

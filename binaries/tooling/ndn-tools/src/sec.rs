@@ -92,6 +92,11 @@ enum Command {
         /// Certificate file, raw TLV or base64; `-` reads from stdin.
         request: String,
 
+        /// Identity to certify; a request of any other is refused. The
+        /// certificate lets its holder speak for this name and all below it.
+        #[arg(long)]
+        identity: String,
+
         /// Identity whose key signs the certificate.
         #[arg(long)]
         issuer: String,
@@ -219,11 +224,12 @@ fn main() -> anyhow::Result<()> {
         },
         Command::Certify {
             request,
+            identity,
             issuer,
             days,
             out,
         } => {
-            cmd_certify(&pib_path, &request, &issuer, days, &out)?;
+            cmd_certify(&pib_path, &request, &identity, &issuer, days, &out)?;
         }
         Command::Install { file, anchor } => {
             cmd_install(&pib_path, &file, anchor)?;
@@ -581,16 +587,27 @@ fn read_cert(file: &str) -> anyhow::Result<(Certificate, ndn_packet::Data)> {
     Ok((cert, data))
 }
 
-/// Certify the key of the certificate in `request` with `issuer`'s key.
+/// Certify the key of the certificate in `request`, which must be a key of
+/// `identity`, with `issuer`'s key.
 fn cmd_certify(
     pib_path: &PathBuf,
     request: &str,
+    identity: &str,
     issuer: &str,
     days: u64,
     out: &str,
 ) -> anyhow::Result<()> {
     let (subject, _) = read_cert(request)?;
     let key_name = subject.key_name();
+    // The name is the asker's choice: one above its own would certify others.
+    let wanted = parse_name(identity)?;
+    if key_name.len() != wanted.len() + 2 || !key_name.has_prefix(&wanted) {
+        anyhow::bail!(
+            "{request} asks for a certificate of the key {}, not of one of {identity}: nothing \
+             is signed",
+            name_to_uri(&key_name)
+        );
+    }
     // Self-signed: whoever asks holds the key (as `ndnsec cert-gen` checks).
     let signed = subject.signed_region.as_deref().unwrap_or_default();
     let signature = subject.sig_value.as_deref().unwrap_or_default();
@@ -857,7 +874,10 @@ mod tests {
         cmd_keygen(&a_path, "/net/a", KeyType::Ecdsa, false, 365, false).unwrap();
         cmd_cert_export(&root_path, "/net", &file("root.cert")).unwrap();
         cmd_cert_export(&a_path, "/net/a", &file("a.req")).unwrap();
-        cmd_certify(&root_path, &file("a.req"), "/net", 30, &file("a.cert")).unwrap();
+        let certify = |request: &str, identity: &str, out: &str| {
+            cmd_certify(&root_path, &file(request), identity, "/net", 30, &file(out))
+        };
+        certify("a.req", "/net/a", "a.cert").unwrap();
         cmd_install(&a_path, &file("a.cert"), false).unwrap();
         cmd_install(&a_path, &file("root.cert"), true).unwrap();
 
@@ -882,7 +902,16 @@ mod tests {
 
         // Only the holder of a key asks for its certificate: what /net
         // issued is not signed by /net/a's key.
-        assert!(cmd_certify(&root_path, &file("a.cert"), "/net", 30, &file("x")).is_err());
+        assert!(certify("a.cert", "/net/a", "x").is_err());
+        // Nor for more than the issuer means to give: here a key named as the
+        // root's own, whose holder could certify any router.
+        cmd_keygen(&a_path, "/net", KeyType::Ecdsa, false, 365, false).unwrap();
+        cmd_cert_export(&a_path, "/net", &file("greedy.req")).unwrap();
+        for identity in ["/net/a", "/", "/net/KEY"] {
+            let refused = certify("greedy.req", identity, "greedy.cert");
+            assert!(refused.is_err(), "signed for {identity}");
+        }
+        assert!(!dir.path().join("greedy.cert").exists());
         // A certificate of a key this PIB lacks is an issuer's.
         cmd_install(&root_path, &file("a.cert"), false).unwrap();
         assert_eq!(ndn_cert::issuers::stored_issuer_certs(root.root()).len(), 1);
