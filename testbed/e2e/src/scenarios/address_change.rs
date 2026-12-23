@@ -5,9 +5,11 @@
 //! laptop runs in a network namespace of its own (`nat.rs`, a roamer: one
 //! veth, no NAT) at 10.1.1.2 and listens for QUIC links on every address
 //! (`[[face]] kind = "quic"` bound to `0.0.0.0`, so its link socket follows
-//! its address). Each names the other in a `[[peer]]` with `mode = "off"`:
-//! a link is made when `ndn-ctl link connect` asks for it, so who dials
-//! whom is the harness's choice, not a race of keys. laptop dials the relay
+//! its address). Each names the other in a `[[peer]]` that dials nothing by
+//! itself: a link is made when `ndn-ctl link connect` asks for it, so who dials
+//! whom is the harness's choice, not a race of keys. The laptop's is `off`,
+//! which closes its link at once when it lets go; the side dialled is
+//! `on-demand`, for a device that is `off` refuses the other's dial. laptop dials the relay
 //! once, to enroll by invite; then the relay dials laptop, so the link the
 //! laptop has is one it accepted at 10.1.1.2 (a QUIC server cannot follow
 //! its address: the relay keeps sending to 10.1.1.2).
@@ -108,7 +110,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             peers: vec![PeerCfg {
                 device: Some(laptop_device.clone()),
                 endpoint: Some(home),
-                mode: Some("off".into()),
+                mode: Some("on-demand".into()),
                 ..Default::default()
             }],
             ..base.clone()
@@ -192,6 +194,11 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 SHORT,
                 |cx| Ok(!remotes(cx, "relay")?.contains(&home)),
             )?;
+            // `off`, it would refuse the relay's dial; on demand it takes it, and dials nothing by itself.
+            let sock = cx.w.node("laptop").sock().display().to_string();
+            let mode = cx.tool("ndn-ctl").args(["--socket", &sock, "link", "mode"]);
+            let mode = mode.arg(&relay_device).arg("on-demand");
+            cx.ok(mode, "ndn-ctl link mode")?;
             link_cmd(cx, "relay", "connect", &laptop_device)?;
             wait_for(
                 cx,
@@ -200,8 +207,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 |cx| Ok(remotes(cx, "relay")?.contains(&home)),
             )?;
             let linked_at = Instant::now();
-            // Asked for, the laptop keeps the link it accepted (an `off` link
-            // nobody asked for closes); it dials nothing while it has it.
+            // Asked for, the laptop dials the relay again once it loses the link it accepted; it dials nothing while
+            // it has it.
             link_cmd(cx, "laptop", "connect", &relay_device)?;
             Ok(linked_at)
         },
