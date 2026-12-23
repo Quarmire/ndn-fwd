@@ -36,6 +36,9 @@ serde_json     = { workspace = true }
 bytes          = { workspace = true, features = ["std"] }
 tracing        = { workspace = true }
 
+[dev-dependencies]
+tokio          = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
+
 [lints]
 workspace = true
 

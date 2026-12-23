@@ -3,7 +3,7 @@
 //! fetches remaining segments using SegmentNameComponent (TLV 0x32), per
 //! ndnputchunks naming.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -153,7 +153,7 @@ async fn fetch_segmented(
         .meta_info()
         .and_then(|mi| mi.final_block_id.as_ref())
         .and_then(|fb| decode_final_block_id_segment(fb))
-        .map(|last| last + 1)
+        .map(|last| last.saturating_add(1))
         .unwrap_or(1);
 
     if verbose {
@@ -184,8 +184,14 @@ async fn fetch_segmented(
         InterestBuilder::new(name).lifetime(lifetime).build()
     };
 
-    let mut segments: Vec<Option<Bytes>> = vec![None; total_segs];
-    segments[seg0_idx] = Some(seg0_content);
+    anyhow::ensure!(
+        seg0_idx < total_segs,
+        "{} is segment {seg0_idx} of an object whose last is {}: its publisher contradicts itself",
+        first.name,
+        total_segs - 1
+    );
+    // Grown with what arrives: `total_segs` is only the publisher's word.
+    let mut segments = BTreeMap::from([(seg0_idx, seg0_content)]);
     let mut in_flight: HashMap<u64, (usize, Instant)> = HashMap::new();
     let mut next_seg: usize = if seg0_idx == 0 { 1 } else { 0 };
     let mut received: usize = 1;
@@ -232,9 +238,10 @@ async fn fetch_segmented(
                         .last()
                         .and_then(|c| c.as_segment())
                         .map(|s| s as usize);
-                    if let Some(idx) = seg_idx.filter(|&i| i < total_segs && segments[i].is_none())
+                    if let Some(idx) =
+                        seg_idx.filter(|i| *i < total_segs && !segments.contains_key(i))
                     {
-                        segments[idx] = Some(data.content().cloned().unwrap_or_else(Bytes::new));
+                        segments.insert(idx, data.content().cloned().unwrap_or_else(Bytes::new));
                         received += 1;
                         if verbose {
                             let _ = tx
@@ -279,7 +286,7 @@ async fn fetch_segmented(
         }
     }
 
-    reassemble(segments)
+    reassemble(segments, total_segs)
 }
 
 /// Decode FinalBlockId as a SegmentNameComponent (TLV 0x32).
@@ -302,18 +309,15 @@ fn decode_final_block_id_segment(fb: &[u8]) -> Option<usize> {
     Some(n)
 }
 
-fn reassemble(segments: Vec<Option<Bytes>>) -> Result<Bytes> {
-    let total: usize = segments
-        .iter()
-        .filter_map(|s| s.as_ref())
-        .map(|s| s.len())
-        .sum();
-    let mut out = BytesMut::with_capacity(total);
-    for seg in &segments {
-        match seg {
-            Some(b) => out.extend_from_slice(b),
-            None => anyhow::bail!("incomplete transfer: missing segment(s)"),
-        }
+/// The segments in order, once all `total` are held.
+fn reassemble(segments: BTreeMap<usize, Bytes>, total: usize) -> Result<Bytes> {
+    anyhow::ensure!(
+        segments.len() == total,
+        "incomplete transfer: missing segment(s)"
+    );
+    let mut out = BytesMut::with_capacity(segments.values().map(Bytes::len).sum());
+    for seg in segments.values() {
+        out.extend_from_slice(seg);
     }
     Ok(out.freeze())
 }
@@ -492,5 +496,46 @@ mod tests {
         let refused = err.downcast_ref::<Refused>().expect("typed refusal");
         assert_eq!(refused.refusal, ndn_packet::Refusal::Revoked);
         assert_eq!(err.to_string(), "refused: revoked for /home/bob/doc");
+    }
+
+    /// How many segments there are is the publisher's word: a count nothing
+    /// could hold costs no memory, only the segments that never come. A first
+    /// segment past the last one declared is refused.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_declared_segment_count_reserves_no_memory() {
+        use ndn_packet::encode::DataBuilder;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let name: Name = "/peer/huge".parse().unwrap();
+        for (first, last, why) in [
+            (0, 1u64 << 50, "connection closed"),
+            (7, 2, "segment 7 of an object whose last is 2"),
+        ] {
+            let socket =
+                std::env::temp_dir().join(format!("ndn-peek-{}-{first}.sock", std::process::id()));
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            let answer =
+                DataBuilder::new(name.clone().append_version(1).append_segment(first), b"x")
+                    .final_block_id_typed_seg(last)
+                    .build();
+            let publisher = tokio::spawn(async move {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let mut asked = [0u8; 1024];
+                assert!(conn.read(&mut asked).await.unwrap() > 0);
+                conn.write_all(&answer).await.unwrap();
+                // The other segments are asked for and never come.
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(200), conn.read(&mut asked)).await;
+            });
+            let client = ForwarderClient::connect_unix_only(&socket).await.unwrap();
+            let (tx, _rx) = mpsc::channel(8);
+            let lifetime = Duration::from_secs(1);
+            let got = fetch_segmented(&client, &name, 4, lifetime, false, &tx).await;
+            let err = got.unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+            publisher.await.unwrap();
+            std::fs::remove_file(&socket).unwrap();
+        }
     }
 }
