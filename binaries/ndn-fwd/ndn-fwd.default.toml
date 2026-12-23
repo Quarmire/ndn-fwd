@@ -70,10 +70,9 @@ profile   = "default"
 # Every hello and LSA NLSR receives is verified, and NLSR does not start
 # without the means: the PIB ([security] pib_path) must hold an ECDSA P-256
 # key of `router`, certified by somebody other routers trust, and the
-# network's trust anchor; [security] identity should name the router. See
-# `[routing.nlsr]` in the config reference for the commands. With
-# permissive_validation = true nothing is verified: anyone who can reach this
-# router can change its routes.
+# network's trust anchor. See `[routing.nlsr]` in the config reference for the
+# commands. With permissive_validation = true nothing is verified: anyone who
+# can reach this router can change its routes.
 #
 # [routing.nlsr]
 # enabled = false

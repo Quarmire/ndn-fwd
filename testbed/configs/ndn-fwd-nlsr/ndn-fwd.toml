@@ -19,8 +19,6 @@ capacity_mb = 16
 
 # The PIB entrypoint.sh fills from configs/nlsr-pki: the router's key and
 # certificate, the certificates above it, and the network's root as anchor.
-# The forwarder runs as the router, so that the anchor is its own too and it
-# passes on the Data NLSR then verifies.
 [security]
 identity = "/test/r-nlsr/%C1.Router/r2"
 pib_path = "/var/lib/ndn-fwd/pib"

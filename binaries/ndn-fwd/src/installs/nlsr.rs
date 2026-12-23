@@ -13,7 +13,7 @@ use ndn_packet::Name;
 use ndn_routing::NlsrSecurity;
 use ndn_routing::nlsr::{RouterKey, Verifier, may_certify};
 use ndn_security::cert_name::key_name_of;
-use ndn_security::{Certificate, FilePib, Keyring};
+use ndn_security::{Certificate, FilePib};
 use ndn_transport::FaceId;
 use tokio_util::sync::CancellationToken;
 
@@ -40,12 +40,10 @@ impl NlsrInstaller {
 /// router name is malformed, or if NLSR is to verify what it receives
 /// (`permissive_validation = false`) and the PIB at `pib_path` lacks the key
 /// or the anchor for it. A neighbour or advertised prefix with a malformed
-/// name is skipped with an error log. `keyring` holds the anchors the
-/// forwarder itself validates Data against.
+/// name is skipped with an error log.
 pub async fn prepare(
     fwd_config: &ndn_config::ForwarderConfig,
     pib_path: &Path,
-    keyring: &Keyring,
     builder: &mut EngineBuilder,
 ) -> anyhow::Result<Option<NlsrInstaller>> {
     if !fwd_config.routing.nlsr.enabled {
@@ -107,7 +105,7 @@ pub async fn prepare(
         max_faces_per_prefix: nlsr_toml.max_faces_per_prefix,
     };
 
-    let security = load_security(fwd_config, &own_router, pib_path, keyring).await?;
+    let security = load_security(fwd_config, &own_router, pib_path).await?;
 
     let mut neighbour_face_ids: Vec<(Name, FaceId)> = Vec::new();
     for (neighbour_name, n) in named_neighbors {
@@ -166,14 +164,16 @@ async fn load_security(
     config: &ndn_config::ForwarderConfig,
     router: &Name,
     pib_path: &Path,
-    keyring: &Keyring,
 ) -> anyhow::Result<Security> {
     let refuse = |why: anyhow::Error| {
         anyhow::anyhow!(
             "NLSR is to verify the hellos and LSAs it receives, and cannot: {why:#}. The PIB at \
              {pib} must hold an ECDSA P-256 key of the router {router} with a certificate (make \
-             one with `ndn-sec --pib {pib} keygen --type ecdsa {router}`, have it certified, and \
-             `ndn-sec --pib {pib} install <certificate>`) and the network's trust anchor \
+             one with `ndn-sec --pib {pib} keygen --type ecdsa {router}`, export its request with \
+             `ndn-sec --pib {pib} certdump {router} -o <request>`, have it certified where the \
+             issuer's key is with `ndn-sec certify <request> --identity {router} --issuer \
+             <issuer> -o <certificate>`, and `ndn-sec --pib {pib} install <certificate>`) and the \
+             network's trust anchor \
              (`ndn-sec --pib {pib} install --anchor <certificate>`). To run NLSR without \
              verifying anything, so that anyone who can reach this router can change its \
              routes, set [routing.nlsr] permissive_validation = true",
@@ -213,19 +213,6 @@ async fn load_security(
             tracing::warn!(
                 target: "routing.nlsr",
                 "NLSR: other routers may refuse this one: {why}"
-            );
-        }
-        let sec = &config.security;
-        if sec.validator_enabled
-            && matches!(sec.profile.as_str(), "default" | "")
-            && !anchors.iter().any(|a| keyring.is_anchor(&a.name))
-        {
-            tracing::warn!(
-                target: "routing.nlsr",
-                "NLSR: this forwarder validates Data itself ([security] profile = \"default\") \
-                 against anchors that are none of NLSR's, so no hello or LSA will reach NLSR: \
-                 the PIB's anchors are the forwarder's too once [security] identity names an \
-                 identity of it, such as {router}"
             );
         }
         let verifier = Verifier::new(anchors).map_err(|e| {
@@ -313,14 +300,15 @@ impl InstallableProtocol for NlsrInstaller {
         // a neighbour face). The forwarder honours NextHopFaceId only from
         // faces that opted into LocalFields (the FaceUpdateCommand contract
         // NLSR-over-NFD relies on); enable it post-build on exactly these
-        // local consumer faces.
-        let mut local_fields_face_ids = Vec::new();
+        // local consumer faces. They also judge their Data themselves: NLSR
+        // verifies it by the PIB's anchors, whatever this forwarder trusts.
+        let mut consumer_face_ids = Vec::new();
         let mut hello_neighbor_handles = Vec::with_capacity(self.neighbour_face_ids.len());
         for (neighbour_name, _) in &self.neighbour_face_ids {
             let hello_consumer_id = builder.alloc_face_id();
             let (hf, hh) = InProcFace::new(hello_consumer_id, 64);
             builder.add_face(hf);
-            local_fields_face_ids.push(hello_consumer_id);
+            consumer_face_ids.push(hello_consumer_id);
             hello_neighbor_handles.push((neighbour_name.clone(), hh));
             tracing::info!(
                 target: "routing.nlsr",
@@ -333,12 +321,12 @@ impl InstallableProtocol for NlsrInstaller {
         let sync_consumer_id = builder.alloc_face_id();
         let (sync_face, sync_handle) = InProcFace::new(sync_consumer_id, 256);
         builder.add_face(sync_face);
-        local_fields_face_ids.push(sync_consumer_id);
+        consumer_face_ids.push(sync_consumer_id);
 
         let fetch_consumer_id = builder.alloc_face_id();
         let (fetch_face, fetch_handle) = InProcFace::new(fetch_consumer_id, 256);
         builder.add_face(fetch_face);
-        local_fields_face_ids.push(fetch_consumer_id);
+        consumer_face_ids.push(fetch_consumer_id);
 
         let hello_producer_id = builder.alloc_face_id();
         let (hp_face, hello_producer_handle) = InProcFace::new(hello_producer_id, 64);
@@ -351,13 +339,6 @@ impl InstallableProtocol for NlsrInstaller {
         let lsa_producer_id = builder.alloc_face_id();
         let (lp_face, lsa_producer_handle) = InProcFace::new(lsa_producer_id, 256);
         builder.add_face(lp_face);
-
-        // A forwarder that validates Data refuses LSAs and signed sync
-        // state, whose names are not under their signers', unless told how
-        // they are signed.
-        for rule in self.cfg.schema_rules() {
-            builder.add_schema_rule(rule);
-        }
 
         let io = ndn_routing::nlsr::NlsrIo {
             neighbor_face_ids: self.neighbour_face_ids.clone(),
@@ -398,11 +379,11 @@ impl InstallableProtocol for NlsrInstaller {
         post_build.add_fib_entry(sync_fib_prefix.clone(), sync_producer_id, 0);
         post_build.add_fib_entry(lsa_fib_prefix.clone(), lsa_producer_id, 0);
 
-        // Opt the NextHopFaceId-emitting consumer faces into LocalFields so the
-        // forwarder honours their pinned Interests (see comment at face alloc).
+        // See the comment at the first face.
         post_build.defer(move |engine, _cancel| {
-            for face_id in local_fields_face_ids {
+            for face_id in consumer_face_ids {
                 engine.set_local_fields(face_id, true);
+                engine.set_consumer_validates(face_id, true);
             }
         });
 

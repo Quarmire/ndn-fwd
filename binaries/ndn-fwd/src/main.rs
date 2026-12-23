@@ -1198,7 +1198,6 @@ async fn main() -> Result<()> {
     if let Some(installer) = installs::nlsr::prepare(
         &fwd_config,
         &pib_root(&fwd_config),
-        &trust_keyring,
         &mut builder,
     )
     .await?

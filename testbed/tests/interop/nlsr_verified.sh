@@ -117,7 +117,7 @@ start_nodes() { # <ndn-fwd config> <ndn-fwd command>...
         -v "$CONFIGS/nlsr-cxx/entrypoint.sh:/entrypoint.sh:ro" \
         -v "$WORK/pki:/pki:ro" --tmpfs /var/lib/nlsr \
         -e NDN_CLIENT_TRANSPORT=unix:///run/nfd-nlsr/nfd.sock \
-        -e NDN_LOG='nlsr.*=DEBUG:ndn.security.*=DEBUG' \
+        -e NDN_LOG='nlsr.*=DEBUG:psync.*=DEBUG:ndn.security.*=DEBUG' \
         --entrypoint /bin/bash "$NLSR_IMAGE" /entrypoint.sh
 }
 

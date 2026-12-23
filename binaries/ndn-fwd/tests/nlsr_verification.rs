@@ -99,7 +99,7 @@ fn config(dir: &Path, router: &str, port: u16, nlsr: &str) -> PathBuf {
         format!(
             "[management]\nface_socket = \"{sock}\"\n\n\
              [[face]]\nkind = \"udp\"\nbind = \"127.0.0.1:{port}\"\n\n\
-             [security]\nidentity = \"{router}\"\npib_path = \"{pib}\"\nprofile = \"default\"\n\n\
+             [security]\npib_path = \"{pib}\"\nprofile = \"default\"\n\n\
              [routing.nlsr]\nenabled = true\nnetwork = \"/net\"\nrouter = \"{router}\"\n\
              hello_interval_secs = 1\nsync_interest_lifetime_ms = 6000\n{nlsr}",
             sock = dir.join("fwd.sock").display(),
@@ -158,6 +158,8 @@ async fn without_a_router_key_nlsr_refuses_to_start() {
     let said = refusal(dir.path(), &config(dir.path(), ROUTER, 0, ""));
     assert!(said.contains("no key of /net/site/%C1.Router/a"), "{said}");
     assert!(said.contains("permissive_validation = true"), "{said}");
+    let certify = format!("ndn-sec certify <request> --identity {ROUTER} --issuer <issuer>");
+    assert!(said.contains(&certify), "{said}");
 }
 
 #[tokio::test]
@@ -189,8 +191,9 @@ async fn with_verification_off_nlsr_starts_with_neither() {
 }
 
 /// Two daemons with keys of their own under one root, each fetching the
-/// other's certificates over the link between them, their forwarders
-/// validating Data too.
+/// other's certificates over the link between them. Their forwarders
+/// validate Data too, naming no identity of the PIB, so by none of its
+/// anchors: what they trust is no matter to NLSR.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_daemons_with_keys_under_one_anchor_converge() {
     let network = Network::new().await;
