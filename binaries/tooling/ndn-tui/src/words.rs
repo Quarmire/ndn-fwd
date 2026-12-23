@@ -632,8 +632,8 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
             .to_owned(),
         "face-not-allowed" => format!(
             "the face was opened for another program, which may only register its own names \
-             and those the person granted it, and not this{}: use a name it was granted, or \
-             grant that prefix first",
+             and those the person granted it (and read this forwarder only if it was given \
+             that), and not this{}: use a name it was granted, or grant that prefix first",
             w.wrap("name", " (", ")")
         ),
 

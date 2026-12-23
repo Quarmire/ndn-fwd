@@ -504,7 +504,17 @@ async fn handle_session_negotiation(
     client.send(builder.build()).await?;
 
     if req.reverse && !req.callback.is_empty() {
-        let callback_prefix: Name = req.callback.parse().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let callback_prefix = match reverse_callback(&req.callback) {
+            Ok(name) => name,
+            Err(e) => {
+                let _ = tx
+                    .send(ToolEvent::warn(format!(
+                        "  reverse session {flow_id} refused: {e}"
+                    )))
+                    .await;
+                return Ok(());
+            }
+        };
         let duration = req.duration;
         let size = agreed_size;
         let conn = defaults.conn.clone();
@@ -538,6 +548,18 @@ async fn handle_session_negotiation(
     }
 
     Ok(())
+}
+
+/// The prefix a client asks the server to fetch from in reverse mode: any of
+/// the network, never one of this host's own, which its management answers.
+fn reverse_callback(callback: &str) -> Result<Name> {
+    let name: Name = callback.parse().map_err(|e| anyhow::anyhow!("{e}"))?;
+    anyhow::ensure!(
+        !name.is_host_scoped(),
+        "the client asks for Interests under {name}: names under /localhost and /localhop are \
+         this host's own, and none is sent there for a client"
+    );
+    Ok(name)
 }
 
 async fn run_reverse_consumer(
@@ -1299,4 +1321,25 @@ async fn run_reverse_producer(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A client's session request names where the server sends its reverse
+    /// Interests: a name under `/localhost` or `/localhop` would have the
+    /// server command its own host's management.
+    #[test]
+    fn a_callback_of_this_host_is_refused() {
+        for callback in [
+            "/localhost/nfd/rib/register/x",
+            "/localhop/nfd/rib/register/x",
+        ] {
+            let why = reverse_callback(callback).unwrap_err().to_string();
+            assert!(why.contains(callback), "{why}");
+        }
+        let ours = reverse_callback("/iperf-client/7").unwrap();
+        assert_eq!(ours.to_string(), "/iperf-client/7");
+    }
 }
