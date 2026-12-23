@@ -8,7 +8,8 @@
 //! Topology ([`behind_relay`], as `pairing`'s): the laptop (10.200.0.1) is
 //! the root device and CA of a self-certifying namespace NS and only dials;
 //! an open relay (.2), a node device of NS that NS advertises, listens for
-//! QUIC links; desk (.3), a member, dials only. The phone pairs from
+//! QUIC links, holds Interests for sleeping devices and runs a wake command;
+//! desk (.3), a member, dials only. The phone pairs from
 //! wherever it is, then binds .4 and later moves to .6.
 //!
 //! Proves, at the app's API: the phone pairs by a short code through the
@@ -20,7 +21,9 @@
 //! link closes idle in the background and links again for an outgoing
 //! Interest; a network change moves the links to the new address, the
 //! direct path to the desk is made again from there at once (whichever side
-//! dialled it), and the desk still reaches the phone; closed and opened
+//! dialled it), and the desk still reaches the phone; while the app sleeps
+//! the relay holds an Interest for it and runs its wake command with the
+//! app's token, and the app answers once foregrounded; closed and opened
 //! again, the person links by itself.
 
 use std::fs;
@@ -39,6 +42,8 @@ use crate::run::Op;
 use crate::scenarios::*;
 use crate::step::{Abort, Cx, Scenario, StepResult};
 use crate::world::{NodeCfg, addr};
+
+const WAKE_TOKEN: &str = "70757368746f6b656e"; // "pushtoken"
 
 /// `bytes` as phone_host prints fetched content.
 fn hex(bytes: &[u8]) -> String {
@@ -197,6 +202,15 @@ fn relay_reaches_at(cx: &mut Cx<'_>, ip: Ipv4Addr) -> StepResult<bool> {
     }))
 }
 
+/// The wake requests the relay's wake command recorded: `<token> <device>`.
+fn wakes(cx: &Cx<'_>) -> Vec<String> {
+    fs::read_to_string(cx.w.dir.join("wakes"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The versioned name RDR metadata announces: its content starts with that
 /// Name TLV.
 fn metadata_version(content: &[u8]) -> Result<String, String> {
@@ -338,6 +352,28 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     let n = |s: &str| format!("{ns}{s}");
     // What the phone's links call the relay NS advertises.
     let relay = n("/node/relay");
+
+    sc.step(
+        "the relay is started again, holding Interests for sleeping devices and running a wake command",
+        |cx| {
+            let wakes = cx.w.dir.join("wakes");
+            let cfg = &mut cx.w.node_mut("relay").cfg;
+            cfg.extra_toml = cfg.extra_toml.replace(
+                "[relay_service]\n",
+                &format!(
+                    "[relay_service]\nhold = true\nwake_command = [\"/bin/sh\", \"-c\", \"echo \\\"$NDN_WAKE_TOKEN \
+                     $NDN_WAKE_DEVICE\\\" >> {}\"]\n",
+                    wakes.display()
+                ),
+            );
+            cx.stop("relay");
+            cx.start("relay")?;
+            wait_for(cx, "the laptop links to it again", SHORT, |cx| {
+                relay_links_from(cx, addr(1))
+            })?;
+            Ok(())
+        },
+    )?;
 
     let relay_hello = content(1_500, 41);
     sc.step("the relay serves a greeting under its device name", |cx| {
@@ -558,6 +594,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 "closed {:.2}s after going to the background; linked again for the fetch",
                 idle.as_secs_f64()
             ));
+            if !wakes(cx).is_empty() {
+                return Err(format!(
+                    "the relay woke an app with no wake token: {:?}",
+                    wakes(cx)
+                ));
+            }
             Ok(())
         },
     )?;
@@ -609,6 +651,50 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         ));
         Ok(())
     })?;
+    sc.step(
+        "the relay wakes the sleeping app with its token and holds the Interest, as every phone's person asks; the app \
+         answers it once foregrounded",
+        |cx| {
+            cx.input("app: wake token (platform push token)");
+            phone.call(cx, &format!("wake {relay} {WAKE_TOKEN}"), SHORT)?;
+            phone.call(cx, &format!("mode {relay} on-demand:2"), SHORT)?;
+            let late = "answered after waking";
+            phone.call(cx, &format!("publish {} {late}", n("/member/phone/late")), SHORT)?;
+            wait_for(cx, "linked", SHORT, |cx| relay_links_from(cx, addr(6)))?;
+            if !wakes(cx).is_empty() {
+                return Err(format!("the relay woke the phone while it was awake: {:?}", wakes(cx)));
+            }
+            phone.call(cx, "active false", SHORT)?;
+            wait_for(cx, "the phone sleeps", SHORT, |cx| Ok(!relay_links_from(cx, addr(6))?))?;
+            // Asked at the relay: only the relay link reaches the phone from there. The metadata Interest is the one
+            // held.
+            let files = cx.w.node("relay").dir.join("late");
+            let sock = cx.w.node("relay").sock().display().to_string();
+            let peek = cx.tool("ndn-peek");
+            let name = n("/member/phone/late");
+            let asker = thread::spawn(move || fetch_object(&peek, &sock, &name, 8000, &files));
+            let woke = wait_for(cx, "the relay runs its wake command", SHORT, |cx| Ok(!wakes(cx).is_empty()))?;
+            let expected = format!("{WAKE_TOKEN} {}", n("/member/phone"));
+            let recorded = wakes(cx);
+            if recorded.first() != Some(&expected) {
+                return Err(format!("the wake command got {recorded:?}, expected {expected:?}"));
+            }
+            phone.call(cx, "active true", SHORT)?;
+            match asker.join().map_err(|_| "the asking ndn-peek panicked")? {
+                Ok(got) if got == late.as_bytes() => {}
+                Ok(got) => return Err(format!("the held Interest was answered with {} other bytes", got.len())),
+                Err(why) => return Err(format!("the held Interest was not answered: {why}")),
+            }
+            cx.evidence(&format!(
+                "wake command ran {:.2}s after the Interest with `{expected}`; the held Interest was answered after \
+                 the app woke",
+                woke.as_secs_f64()
+            ));
+            phone.call(cx, &format!("mode {relay} always"), SHORT)?;
+            wait_for(cx, "linked again", SHORT, |cx| relay_links_from(cx, addr(6)))?;
+            Ok(())
+        },
+    )?;
     sc.step("the person closed and opened again links by itself", |cx| {
         phone.call(cx, "close", SHORT)?;
         wait_for(cx, "the relay's link to the phone is gone", SHORT, |cx| {
