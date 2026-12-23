@@ -10,7 +10,8 @@
 //! - the outer one builds the binaries, then starts `unshare` with a new
 //!   user, network, mount and PID namespace (its own `/proc`) running this
 //!   binary again with `--inner`, and waits (Ctrl-C kills the namespace);
-//! - the inner one is PID 1 of that namespace: it adds 10.200.0.1-10 to its
+//! - the inner one is PID 1 of that namespace: it gives itself a root
+//!   directory of its own ([`own_root`]), adds 10.200.0.1-10 to its
 //!   private `lo` and runs the scenarios (NAT boxes, where a scenario needs
 //!   them, are nested network namespaces: `nat.rs`). When it exits —
 //!   normally, by panic or killed — the kernel kills every process left in
@@ -336,47 +337,107 @@ fn outer(args: &Args) -> Result<bool, String> {
     });
 
     if args.keep {
-        println!("ndn-e2e: run directory kept: {}", run_dir.display());
+        // Where the namespace's root was mounted: empty out here.
+        let _ = fs::remove_dir(run_dir.join(STAGING));
+        println!(
+            "ndn-e2e: run directory kept: {} ({RUN_DIR} in its logs)",
+            run_dir.display()
+        );
     } else if let Err(e) = fs::remove_dir_all(&run_dir) {
         eprintln!("ndn-e2e: could not remove {}: {e}", run_dir.display());
     }
     Ok(passed)
 }
 
-fn setup_network() -> Result<(), String> {
-    let ip = |args: &[&str]| -> Result<(), String> {
-        let out = Command::new("ip")
-            .args(args)
-            .output()
-            .map_err(|e| format!("ip: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "ip {}: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
-        }
+/// Run `program`; what it said when it fails.
+fn tool(program: &str, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{program} {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
+}
+
+/// The run directory's path inside the namespace.
+const RUN_DIR: &str = "/ndn-e2e";
+/// Where the new root is mounted before it is the root, under the run directory.
+const STAGING: &str = "root";
+
+/// Give the mount namespace a root directory of its own: the host's directories bound into a tmpfs, and the run
+/// directory at [`RUN_DIR`]. The host's `/` and `/tmp` belong to its root, whom the user namespace does not map, so
+/// inside they belong to nobody; a program that checks who could replace its directory (a person's, `ndn-agent`) rightly
+/// refuses to keep one there. `/` and the run directory are this namespace's root's.
+fn own_root(run_dir: &Path) -> Result<(), String> {
+    let failed = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
+    let text = |p: &Path| {
+        p.to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{} is not UTF-8", p.display()))
     };
-    ip(&["link", "set", "lo", "up"])?;
+    let cwd = std::env::current_dir().map_err(|e| format!("the working directory: {e}"))?;
+    let root = run_dir.join(STAGING);
+    fs::create_dir(&root).map_err(|e| failed(&root, e))?;
+    tool(
+        "mount",
+        &["-t", "tmpfs", "-o", "mode=755", "ndn-e2e", &text(&root)?],
+    )?;
+    for entry in fs::read_dir("/").map_err(|e| failed(Path::new("/"), e))? {
+        let entry = entry.map_err(|e| failed(Path::new("/"), e))?;
+        let (from, to) = (entry.path(), root.join(entry.file_name()));
+        let kind = entry.file_type().map_err(|e| failed(&from, e))?;
+        if kind.is_symlink() {
+            let target = fs::read_link(&from).map_err(|e| failed(&from, e))?;
+            std::os::unix::fs::symlink(target, &to).map_err(|e| failed(&to, e))?;
+        } else if kind.is_dir() {
+            fs::create_dir(&to).map_err(|e| failed(&to, e))?;
+            tool("mount", &["--rbind", &text(&from)?, &text(&to)?])?;
+        }
+    }
+    let inside = root.join(RUN_DIR.trim_start_matches('/'));
+    let host = root.join(".host");
+    for dir in [&inside, &host] {
+        fs::create_dir(dir).map_err(|e| failed(dir, e))?;
+    }
+    tool("mount", &["--bind", &text(run_dir)?, &text(&inside)?])?;
+    // The kernel moves every process whose root was the old one, this one too.
+    tool("pivot_root", &[&text(&root)?, &text(&host)?])?;
+    std::env::set_current_dir(&cwd).map_err(|e| failed(&cwd, e))?;
+    tool("umount", &["-l", "/.host"])?;
+    fs::remove_dir("/.host").map_err(|e| failed(Path::new("/.host"), e))
+}
+
+fn setup_network() -> Result<(), String> {
+    tool("ip", &["link", "set", "lo", "up"])?;
     for n in 1..=10 {
-        ip(&["addr", "add", &format!("{}/24", addr(n)), "dev", "lo"])?;
+        tool(
+            "ip",
+            &["addr", "add", &format!("{}/24", addr(n)), "dev", "lo"],
+        )?;
     }
     Ok(())
 }
 
 fn inner(args: &Args) -> Result<bool, String> {
-    let run_dir = args.run_dir.clone().ok_or("--inner needs --run-dir")?;
+    let host_dir = args.run_dir.as_deref().ok_or("--inner needs --run-dir")?;
     let bins = Bins {
         dir: args.bin_dir.clone().ok_or("--inner needs --bin-dir")?,
         foreign_uid: args.foreign_uid,
         env: Vec::new(),
     };
+    own_root(host_dir)?;
+    let run_dir = Path::new(RUN_DIR);
     setup_network()?;
     println!(
-        "ndn-e2e: private user+network+mount+PID namespace up; nodes on 10.200.0.1-10 (lo); run dir {}",
-        run_dir.display()
+        "ndn-e2e: private user+network+mount+PID namespace up; nodes on 10.200.0.1-10 (lo); run dir {} \
+         ({RUN_DIR} inside)",
+        host_dir.display()
     );
     let selected: Vec<&str> = scenarios::ALL
         .iter()
@@ -447,7 +508,7 @@ fn inner(args: &Args) -> Result<bool, String> {
         serde_json::to_string_pretty(&report).unwrap_or_default(),
     );
     if args.keep {
-        println!("touchpoints and results written to {}", path.display());
+        println!("touchpoints and results written to report.json in the run directory");
     }
     Ok(all)
 }

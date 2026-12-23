@@ -78,6 +78,13 @@ kills every process left in the PID namespace. Ctrl-C kills `unshare`, which
 SIGKILLs the namespace. The run directory (`$TMPDIR/ndn-e2e-*`) is removed
 unless `--keep` is set.
 
+The namespace has a root directory of its own (`own_root` in `src/main.rs`): a
+tmpfs with the host's top-level directories bound into it, and the run directory
+at `/ndn-e2e`, the path that notes and logs show. The host's `/` and `/tmp`
+belong to its root, a uid the user namespace does not map, and `ndn-agent`
+refuses a person's directory under a parent someone else owns. So every
+directory a scenario keeps something in is under `/ndn-e2e`, never `/tmp`.
+
 NAT boxes (`src/nat.rs`, used by `direct-paths` and `membership`) are nested network
 namespaces inside that one, which acts as the internet and routes between
 them (`ip_forward = 1`). Each is held by an `unshare --net sleep infinity`
