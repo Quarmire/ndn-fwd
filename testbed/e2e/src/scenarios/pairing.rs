@@ -313,7 +313,7 @@ fn ended_refusal(refused: &str, next: &str, reason: &str, want: &str) -> StepRes
 /// listens, `endpoint` among the endpoints it says it takes links at; none
 /// otherwise), the person approves on the laptop, and `node` holds
 /// `<ns>/<role>/<node>`.
-fn pair_and_approve(
+pub(super) fn pair_and_approve(
     cx: &mut Cx<'_>,
     node: &str,
     code: &str,
@@ -459,7 +459,14 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     };
     sc.world.add("phone", 4, joiner.clone());
     sc.world.add_roaming("tablet", TABLET, joiner);
+    let ns = behind_relay(sc, box_public)?;
+    pairings(sc, &ns, box_public)
+}
 
+/// A person's namespace, its root device and CA on `laptop` (whose links come from `box_public`), which every other
+/// device reaches through the open relay `relay`, a node device of it that it advertises. The world holds both nodes,
+/// neither started. The namespace.
+pub(super) fn behind_relay(sc: &mut Scenario, box_public: Ipv4Addr) -> Result<String, Abort> {
     let relay_key = sc.step(
         &format!(
             "the relay: root device of {RELAY_NS}, an open community relay listening for QUIC links"
@@ -657,6 +664,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             Ok(())
         },
     )?;
+    Ok(ns)
+}
+
+/// The pairings themselves, in the namespace `ns`.
+fn pairings(sc: &mut Scenario, ns: &str, box_public: Ipv4Addr) -> Result<(), Abort> {
+    let n = |s: &str| format!("{ns}{s}");
     let made = sc.step(
         "the laptop makes a pairing code (`ndn-fwd pair --device phone`): its first contact is the relay, no warning",
         |cx| {
@@ -695,7 +708,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
          the person approves on the laptop and the phone holds NS/member/phone",
         |cx| {
             cx.concept("pairing: token then approval");
-            pair_and_approve(cx, "phone", &made.code, &ns, "member", None)
+            pair_and_approve(cx, "phone", &made.code, ns, "member", None)
         },
     )?;
     sc.step(
@@ -705,7 +718,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             cx.concept("devices list");
             wait_invite_state(cx, "laptop", &made.id, "redeemed", SHORT)?;
             let (key, state) =
-                wait_issued_state(cx, "laptop", &ns, &n("/member/phone"), "valid", SHORT)?;
+                wait_issued_state(cx, "laptop", ns, &n("/member/phone"), "valid", SHORT)?;
             let until = state["until"].as_u64().unwrap_or(0);
             if until <= crate::world::now_unix() as u64 * 1000 {
                 return Err(format!(
@@ -762,7 +775,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 ));
             }
             let certs = cx.certs("tablet");
-            if certs.iter().any(|c| c.starts_with(&ns)) {
+            if certs.iter().any(|c| c.starts_with(ns)) {
                 return Err(format!("the tablet holds {certs:?} after refused codes"));
             }
             Ok(())
@@ -800,7 +813,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             }
             cx.evidence(&format!("tablet: {}", out.trim()));
             let certs = cx.certs("tablet");
-            if certs.iter().any(|c| c.starts_with(&ns)) {
+            if certs.iter().any(|c| c.starts_with(ns)) {
                 return Err(format!("the tablet holds {certs:?} after a denial"));
             }
             Ok(())
@@ -820,7 +833,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         |cx| {
             cx.stop("laptop");
             cx.start("laptop")?;
-            ca_routed(cx, &ns, box_public)?;
+            ca_routed(cx, ns, box_public)?;
             wait_invite_state(cx, "laptop", &open.id, "outstanding", SHORT)
         },
     )?;
@@ -842,7 +855,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
          the tablet holds NS/node/tablet",
         |cx| {
             let at = format!("{}:{QUIC_PORT}", cx.w.node("tablet").ip);
-            pair_and_approve(cx, "tablet", &open.code, &ns, "node", Some(&at))
+            pair_and_approve(cx, "tablet", &open.code, ns, "node", Some(&at))
         },
     )?;
     Ok(())

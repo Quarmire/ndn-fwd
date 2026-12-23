@@ -1,28 +1,27 @@
-//! phone-links: an app hosts links through ndn-boltffi.
+//! phone-links: a person's phone hosts its links through ndn-boltffi.
 //!
 //! The phone is the `phone_host` example of ndn-boltffi (ndn-mobile): the
-//! FFI an Android or iOS app calls (`NdnEngine`), driven line by line over
-//! stdin. Everything else is real daemons.
+//! FFI an Android app calls (`NdnEngine`, `NdnPerson`), driven line by line
+//! over stdin, with ndn-agent's core holding the person in its process.
+//! Everything else is real daemons.
 //!
-//! Topology: root (10.200.0.1, root device + CA) ← UDP ← relay (.2, a
-//! `node` device listening for QUIC links, holding Interests for sleeping
-//! devices and running a wake command); desk (.3, a member) links to the
-//! relay over QUIC only and enrolls by invite; the phone binds .4 and later
-//! moves to .6.
+//! Topology ([`behind_relay`], as `pairing`'s): the laptop (10.200.0.1) is
+//! the root device and CA of a self-certifying namespace NS and only dials;
+//! an open relay (.2), a node device of NS that NS advertises, listens for
+//! QUIC links; desk (.3), a member, dials only. The phone pairs from
+//! wherever it is, then binds .4 and later moves to .6.
 //!
-//! Proves, at the app's API: the app links to its namespace's relay with a
-//! key of its own, enrolls by invite over that enrollment link and is then
-//! linked in full without doing anything; it reaches the desk and the desk
-//! reaches it through the relay, then over a direct path by membership (no
-//! peer entry names the desk); a link turned off is closed until the app
-//! asks for it; an on-demand link closes idle in the background and links
-//! again for an outgoing Interest; a network change moves the links to the
-//! new address, the direct path to the desk is made again from there at
-//! once (whichever side dialled it), and the desk still reaches the phone;
-//! the relay runs its
-//! wake command with the app's token for the sleeping phone (and never for
-//! the awake one), holds the Interest, and the app answers it once
-//! foregrounded.
+//! Proves, at the app's API: the phone pairs by a short code through the
+//! relay, the app showing the six digits the laptop lists, and holds
+//! NS/member/phone; its links, started by the person with no call of the
+//! app's, use the relay NS advertises; it reaches the desk and the desk
+//! reaches it through the relay, then over a direct path by membership; a
+//! link turned off stays closed until the app turns it on; an on-demand
+//! link closes idle in the background and links again for an outgoing
+//! Interest; a network change moves the links to the new address, the
+//! direct path to the desk is made again from there at once (whichever side
+//! dialled it), and the desk still reaches the phone; closed and opened
+//! again, the person links by itself.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -34,17 +33,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::direct_paths::{link_list, quic_faces};
+use super::pairing::{behind_relay, digits_of, make_code, pair_and_approve};
+use super::shared::FAST_LINKS;
 use crate::run::Op;
 use crate::scenarios::*;
 use crate::step::{Abort, Cx, Scenario, StepResult};
-use crate::world::{CaCfg, NodeCfg, PeerCfg, QUIC_PORT, addr};
-
-const NS: &str = "/pl";
-const WAKE_TOKEN: &str = "70757368746f6b656e"; // "pushtoken"
-
-fn n(s: &str) -> String {
-    format!("{NS}{s}")
-}
+use crate::world::{NodeCfg, addr};
 
 /// `bytes` as phone_host prints fetched content.
 fn hex(bytes: &[u8]) -> String {
@@ -153,10 +147,10 @@ impl Phone {
             .collect())
     }
 
-    /// Whether the phone's link to its relay is up (a `path link` line).
-    fn relay_linked(&mut self, cx: &mut Cx<'_>) -> StepResult<bool> {
+    /// Whether the phone's link to its relay `label` is up (a `path link` line).
+    fn relay_linked(&mut self, cx: &mut Cx<'_>, label: &str) -> StepResult<bool> {
         Ok(self
-            .link(cx, "home")?
+            .link(cx, label)?
             .iter()
             .any(|l| l.starts_with("path link")))
     }
@@ -201,15 +195,6 @@ fn relay_reaches_at(cx: &mut Cx<'_>, ip: Ipv4Addr) -> StepResult<bool> {
             .iter()
             .any(|p| p.remote.is_some_and(|r| *r.ip() == ip))
     }))
-}
-
-/// The wake requests the relay's wake command recorded: `<token> <device>`.
-fn wakes(cx: &Cx<'_>) -> Vec<String> {
-    fs::read_to_string(cx.w.dir.join("wakes"))
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
 }
 
 /// The versioned name RDR metadata announces: its content starts with that
@@ -320,24 +305,23 @@ fn fetch_object_within(
 }
 
 pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
-    let wakes_file = sc.world.dir.join("wakes");
     let base = NodeCfg {
         refresh_secs: 600,
         ..Default::default()
     };
-    sc.world.add("root", 1, base.clone());
     sc.world.add(
         "relay",
         2,
         NodeCfg {
-            links: vec![link("root", 1)],
-            routes: vec![route(NS, "root")],
             quic_listen: true,
-            extra_toml: format!(
-                "[relay_service]\nhold = true\nwake_command = [\"/bin/sh\", \"-c\", \"echo \\\"$NDN_WAKE_TOKEN \
-                 $NDN_WAKE_DEVICE\\\" >> {}\"]\n",
-                wakes_file.display()
-            ),
+            ..base.clone()
+        },
+    );
+    sc.world.add(
+        "laptop",
+        1,
+        NodeCfg {
+            quic_dial_only: true,
             ..base.clone()
         },
     );
@@ -345,60 +329,33 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         "desk",
         3,
         NodeCfg {
-            peers: vec![PeerCfg {
-                device: Some(n("/node/relay")),
-                endpoint: Some(addr(2)),
-                ..Default::default()
-            }],
             quic_dial_only: true,
-            ..base.clone()
+            extra_toml: FAST_LINKS.into(),
+            ..base
         },
     );
+    let ns = behind_relay(sc, addr(1))?;
+    let n = |s: &str| format!("{ns}{s}");
+    // What the phone's links call the relay NS advertises.
+    let relay = n("/node/relay");
 
-    let root = sc.step("init the root device", |cx| {
-        init_root(cx, "root", NS, "home", crate::world::Enrolment::ByInvite)
-    })?;
-    sc.step("start the root device's daemon with its CA", |cx| {
-        cx.w.node_mut("root").cfg.identity = Some(root.identity.clone());
-        cx.w.node_mut("root").cfg.ca = Some(CaCfg {
-            prefix: NS.into(),
-            identity: n("/CA"),
-            member_days: None,
-        });
-        cx.start("root")
-    })?;
-    let invites = sc.step(
-        "make two member invites at the running CA (desk, phone)",
-        |cx| mint(cx, "root", NS, &root.fp, 2, Some("2h")),
-    )?;
-    sc.step(
-        "start the relay (listening, holding, waking), adopt, and become a node device on approval",
-        |cx| {
-            cx.start("relay")?;
-            let op = cx
-                .tool("ndn-fwd")
-                .arg("adopt")
-                .arg(&root.link_fp)
-                .arg("-c")
-                .arg(cx.w.node("relay").cfg_arg());
-            cx.ok(op, "adopt")?;
-            cx.expect_version("relay", NS, 1)?;
-            enroll_by_approval(cx, NS, &root.link_fp, "relay")
-        },
-    )?;
     let relay_hello = content(1_500, 41);
     sc.step("the relay serves a greeting under its device name", |cx| {
-        cx.publish("relay", &n("/node/relay/hello"), &relay_hello, None, None)
+        cx.publish(
+            "relay",
+            &format!("{relay}/hello"),
+            &relay_hello,
+            None,
+            Some(&relay),
+        )
     })?;
     sc.step(
-        "desk links to the relay over QUIC and enrolls by invite over its enrollment link",
+        "desk pairs by a code of the laptop's and links to the relay",
         |cx| {
             cx.start("desk")?;
-            wait_for(cx, "the relay links to desk", SHORT, |cx| {
-                relay_links_from(cx, addr(3))
-            })?;
-            enroll(cx, "desk", &invites[0], "desk", false, None)?;
-            fetch_within(cx, "desk", &n("/node/relay/hello"), &relay_hello, SHORT)
+            let made = make_code(cx, "laptop", None, None, Some("desk"))?;
+            pair_and_approve(cx, "desk", &made.code, &ns, "member", None)?;
+            fetch_within(cx, "desk", &format!("{relay}/hello"), &relay_hello, SHORT)
         },
     )?;
     // One segment, as the relay's greeting: the app gets `<name>/seg=0` by
@@ -406,7 +363,14 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     // the app's `fetch_object`).
     let desk_notes = content(1_500, 42);
     sc.step("desk publishes its notes", |cx| {
-        cx.publish("desk", &n("/member/desk/notes"), &desk_notes, None, None)
+        let desk = n("/member/desk");
+        cx.publish(
+            "desk",
+            &format!("{desk}/notes"),
+            &desk_notes,
+            None,
+            Some(&desk),
+        )
     })?;
 
     let program = sc.world.bins.dir.join("examples/phone_host");
@@ -416,37 +380,66 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         Phone::start(&program, log.clone())
     })?;
 
-    sc.step("the app makes a key of its own, starts links on 10.200.0.4 and adds its relay: an enrollment link", |cx| {
-        cx.input("app: relay device /pl/node/relay");
-        cx.input(format!("app: relay endpoint {}:{QUIC_PORT}", addr(2)));
-        phone.call(cx, "generate /e2e/phone-before-enrollment", SHORT)?;
-        let key = phone.call(cx, &format!("links {}:0", addr(4)), SHORT)?;
-        phone.call(
-            cx,
-            &format!("relay home {} - {}:{QUIC_PORT} always", n("/node/relay"), addr(2)),
-            SHORT,
-        )?;
-        wait_for(cx, "the relay links to the phone", SHORT, |cx| relay_links_from(cx, addr(4)))?;
-        cx.evidence(&format!("the phone links with key {} from {}", key.join(""), addr(4)));
-        Ok(())
-    })?;
+    let home = sc.world.dir.join("phone");
+    let person = home.join("person").display().to_string();
     sc.step(
-        "the app enrolls by invite over the enrollment link; the link becomes a full one by itself",
+        "the app pairs by a code of the laptop's: it shows the six digits the laptop lists, the person approves \
+         there, and the phone is NS/member/phone",
         |cx| {
-            cx.input("app: invite link (QR)");
-            let cert = phone.call(
-                cx,
-                &format!("enroll {} phone", invites[1].link),
-                Duration::from_secs(60),
-            )?;
-            cx.evidence(&format!("issued {}", cert.join("")));
-            let took = wait_for(cx, "the phone's relay link is a full link", SHORT, |cx| {
-                let lines = phone.link(cx, "home")?;
-                Ok(lines.iter().any(|l| l.starts_with("relay linked"))
-                    && lines.iter().any(|l| l.starts_with("path link")))
+            cx.concept("pairing: token then approval");
+            fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+            let made = make_code(cx, "laptop", None, None, Some("phone"))?;
+            cx.input("app: pairing code");
+            let shown = phone
+                .call(
+                    cx,
+                    &format!("pair {person} phone {}", made.code),
+                    Duration::from_secs(90),
+                )?
+                .concat();
+            let laptop = cx.w.node("laptop").cfg_arg();
+            let list = cx
+                .tool("ndn-fwd")
+                .args(["approvals", "list", "-c"])
+                .arg(&laptop);
+            let listed = cx.ok(list, "approvals list")?.kv_all("code");
+            if !listed.iter().any(|c| digits_of(c) == digits_of(&shown)) {
+                return Err(format!("the laptop lists {listed:?}, not the phone's {shown}"));
+            }
+            cx.evidence(&format!("the phone and the laptop show {shown}"));
+            let approve = cx
+                .tool("ndn-fwd")
+                .args(["approvals", "approve"])
+                .arg(digits_of(&shown))
+                .arg("-c")
+                .arg(&laptop);
+            cx.ok(approve, "approve")?;
+            let paired = phone.call(cx, "paired", Duration::from_secs(60))?;
+            let expected = [
+                format!("namespace {ns}"),
+                format!("device {}", n("/member/phone")),
+            ];
+            if paired != expected {
+                return Err(format!("paired as {paired:?}, expected {expected:?}"));
+            }
+            cx.evidence(&paired.join(", "));
+            Ok(())
+        },
+    )?;
+    sc.step(
+        "the person's links use the relay NS advertises, with no call of the app's; the app gives them 10.200.0.4",
+        |cx| {
+            wait_for(cx, "the phone's relay link is up", SHORT, |cx| {
+                let lines = phone.status(cx)?;
+                Ok(lines.contains(&format!("link {relay}")) && phone.relay_linked(cx, &relay)?)
+            })?;
+            phone.call(cx, &format!("net {}:0", addr(4)), SHORT)?;
+            let took = wait_for(cx, "the relay links to the phone", SHORT, |cx| {
+                relay_links_from(cx, addr(4))
             })?;
             cx.evidence(&format!(
-                "relay link up as an enrolled member {:.2}s after enrolling",
+                "linked from {} {:.2}s after the app gave the socket",
+                addr(4),
                 took.as_secs_f64()
             ));
             Ok(())
@@ -509,32 +502,27 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     sc.step(
-        "a link turned off closes and stays closed until the app asks for it",
+        "a link turned off closes and stays closed until the app turns it on",
         |cx| {
             cx.input("app: link mode off");
-            phone.call(cx, "mode home off", SHORT)?;
+            phone.call(cx, &format!("mode {relay} off"), SHORT)?;
             wait_for(cx, "the relay's link to the phone is gone", SHORT, |cx| {
                 Ok(!relay_links_from(cx, addr(4))?)
             })?;
             // A link that dialled again by itself would be up within the first
-            // backoff (0.5 s) and a dial (0.25 s here, as the connect below
-            // shows): 1.5 s covers it twice.
+            // backoff (0.5 s) and a dial (0.25 s here): 1.5 s covers it twice.
             thread::sleep(Duration::from_millis(1500));
-            if relay_links_from(cx, addr(4))? || phone.relay_linked(cx)? {
+            if relay_links_from(cx, addr(4))? || phone.relay_linked(cx, &relay)? {
                 return Err("the off link linked again by itself".into());
             }
-            phone.call(cx, "connect home", SHORT)?;
-            let took = wait_for(cx, "the app's connect links it again", SHORT, |cx| {
+            phone.call(cx, &format!("mode {relay} always"), SHORT)?;
+            let took = wait_for(cx, "turned on, it links again", SHORT, |cx| {
                 relay_links_from(cx, addr(4))
             })?;
             cx.evidence(&format!(
-                "off: closed and stayed closed; linked {:.2}s after the app asked",
+                "off: closed and stayed closed; linked {:.2}s after the app turned it on",
                 took.as_secs_f64()
             ));
-            phone.call(cx, "disconnect home", SHORT)?;
-            wait_for(cx, "the app's disconnect closes it", SHORT, |cx| {
-                Ok(!relay_links_from(cx, addr(4))?)
-            })?;
             Ok(())
         },
     )?;
@@ -542,7 +530,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         "an on-demand link closes idle in the background and links again for an outgoing Interest",
         |cx| {
             cx.input("app: link mode on-demand (idle 3 s)");
-            phone.call(cx, "mode home on-demand:3", SHORT)?;
+            phone.call(cx, &format!("mode {relay} on-demand:3"), SHORT)?;
             wait_for(
                 cx,
                 "the on-demand link links while the app is active",
@@ -570,15 +558,12 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 "closed {:.2}s after going to the background; linked again for the fetch",
                 idle.as_secs_f64()
             ));
-            if !wakes(cx).is_empty() {
-                return Err(format!("the relay woke an awake phone: {:?}", wakes(cx)));
-            }
             Ok(())
         },
     )?;
     sc.step("a network change moves the links to the new address", |cx| {
         phone.call(cx, "active true", SHORT)?;
-        phone.call(cx, "mode home always", SHORT)?;
+        phone.call(cx, &format!("mode {relay} always"), SHORT)?;
         wait_for(cx, "linked again", SHORT, |cx| relay_links_from(cx, addr(4)))?;
         let phone_name = n("/member/phone");
         let desk_direct_at = |cx: &mut Cx<'_>, ip: Ipv4Addr| -> StepResult<bool> {
@@ -624,46 +609,20 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         ));
         Ok(())
     })?;
-    sc.step("the relay wakes the sleeping app with its token, holds the Interest, and the app answers it", |cx| {
-        cx.input("app: wake token (platform push token)");
-        phone.call(cx, "unrelay home", SHORT)?;
-        phone.call(
-            cx,
-            &format!("relay home {} - {}:{QUIC_PORT} on-demand:2 hold", n("/node/relay"), addr(2)),
-            SHORT,
-        )?;
-        phone.call(cx, &format!("wake home {WAKE_TOKEN}"), SHORT)?;
-        wait_for(cx, "linked", SHORT, |cx| relay_links_from(cx, addr(6)))?;
-        let late = "answered after waking";
-        phone.call(cx, &format!("publish {} {late}", n("/member/phone/late")), SHORT)?;
-        phone.call(cx, "active false", SHORT)?;
-        wait_for(cx, "the phone sleeps", SHORT, |cx| Ok(!relay_links_from(cx, addr(6))?))?;
-        if !wakes(cx).is_empty() {
-            return Err(format!("the relay woke the phone while it was awake: {:?}", wakes(cx)));
+    sc.step("the person closed and opened again links by itself", |cx| {
+        phone.call(cx, "close", SHORT)?;
+        wait_for(cx, "the relay's link to the phone is gone", SHORT, |cx| {
+            Ok(!relay_links_from(cx, addr(6))?)
+        })?;
+        if phone.call(cx, "status", SHORT).is_ok() {
+            return Err("the app has links with no person open".into());
         }
-        // Asked at the relay: only the relay link reaches the phone from
-        // there. The metadata Interest is the one held.
-        let files = cx.w.node("relay").dir.join("late");
-        let sock = cx.w.node("relay").sock().display().to_string();
-        let peek = cx.tool("ndn-peek");
-        let name = n("/member/phone/late");
-        let asker = thread::spawn(move || fetch_object(&peek, &sock, &name, 8000, &files));
-        let woke = wait_for(cx, "the relay runs its wake command", SHORT, |cx| Ok(!wakes(cx).is_empty()))?;
-        let recorded = wakes(cx);
-        let expected = format!("{WAKE_TOKEN} {}", n("/member/phone"));
-        if recorded.first().map(|l| l.trim()) != Some(expected.as_str()) {
-            return Err(format!("the wake command got {recorded:?}, expected {expected:?}"));
-        }
-        phone.call(cx, "active true", SHORT)?;
-        match asker.join().map_err(|_| "the asking ndn-peek panicked")? {
-            Ok(got) if got == late.as_bytes() => {}
-            Ok(got) => return Err(format!("the held Interest was answered with {} other bytes", got.len())),
-            Err(why) => return Err(format!("the held Interest was not answered: {why}")),
-        }
-        cx.evidence(&format!(
-            "wake command ran {:.2}s after the Interest with `{expected}`; the held Interest was answered after the app woke",
-            woke.as_secs_f64()
-        ));
+        phone.call(cx, &format!("open {person} phone"), Duration::from_secs(30))?;
+        let took = wait_for(cx, "the phone's relay link is up", SHORT, |cx| {
+            let lines = phone.status(cx)?;
+            Ok(lines.contains(&format!("link {relay}")) && phone.relay_linked(cx, &relay)?)
+        })?;
+        cx.evidence(&format!("linked {:.2}s after opening", took.as_secs_f64()));
         Ok(())
     })?;
     drop(phone);
