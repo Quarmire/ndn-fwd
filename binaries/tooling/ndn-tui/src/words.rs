@@ -1932,6 +1932,11 @@ fn link_phrase(w: &W<'_>) -> Option<String> {
         "punch-no-key" | "link-no-key" => {
             format!("this device has no usable link key{}", w.error())
         }
+        "punch-device-host-scoped" => format!(
+            "{} is a name of this device's own, not another device's: correct the name of that \
+             device where it is listed",
+            w.or("device", "the other device's name")
+        ),
         "punch-answer-not-validated" => format!(
             "this device cannot check the answer of {}: it does not follow that device's trusted \
              prefix or lacks its certificates",
