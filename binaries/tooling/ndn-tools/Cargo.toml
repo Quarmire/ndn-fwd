@@ -103,5 +103,8 @@ clap           = { version = "4", features = ["derive", "env"] }
 # epoch or RFC 3339, as `ndn-fwd revoke --lost` and its hints write it.
 humantime      = "2"
 
+[dev-dependencies]
+tempfile       = "3"
+
 [lints]
 workspace = true

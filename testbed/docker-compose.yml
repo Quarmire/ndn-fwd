@@ -25,6 +25,7 @@ volumes:
   ndnd-fw-dv-sock:    # shared between ndnd-fw-dv and ndnd-dv (dv daemon's app socket)
   nfd-nlsr-sock:      # shared between nfd-nlsr and nlsr-cxx (Unix socket handoff)
   nlsr-cxx-data:      # /var/lib/nlsr state for C++ NLSR
+  nlsr-pki:           # keys and certificates of the two NLSR routers
   ndn-fwd-nlsr-sock:  # management socket for the NLSR-enabled ndn-rs instance
   nfd-ndncert-sock:   # shared between nfd-ndncert, ndncert-ca, and interop (C.13 witness)
   dioxus-demo-sock:   # management socket for Phase 4 in-browser demo forwarder
@@ -173,6 +174,18 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # ── nlsr-pki (keys of the two NLSR routers) ──────────────────────────────────
+  # One-shot: makes the /test network's root, sites, operators and routers with
+  # ndnsec, for nlsr-cxx and ndn-fwd-nlsr to import. See configs/nlsr-pki.
+  nlsr-pki:
+    image: ghcr.io/named-data/nlsr:latest
+    container_name: nlsr-pki
+    volumes:
+      - ./configs/nlsr-pki/make-pki.sh:/make-pki.sh:ro
+      - nlsr-pki:/pki
+    entrypoint: ["/bin/bash", "/make-pki.sh"]
+    restart: "no"
+
   # ── nlsr-cxx (C++ NLSR reference implementation) ──────────────────────────────
   # Uses the published ghcr.io/named-data/nlsr:latest runtime image.
   # Connects to nfd-nlsr via Unix socket (NDN_CLIENT_SOCK) and peers with
@@ -192,11 +205,12 @@ services:
     volumes:
       - ./configs/nlsr-cxx/nlsr.conf:/etc/ndn/nlsr.conf:ro
       - ./configs/nlsr-cxx/entrypoint.sh:/entrypoint.sh:ro
+      - nlsr-pki:/pki:ro
       - nfd-nlsr-sock:/run/nfd-nlsr
       - nlsr-cxx-data:/var/lib/nlsr
     environment:
       NDN_CLIENT_TRANSPORT: "unix:///run/nfd-nlsr/nfd.sock"
-    # Override the image ENTRYPOINT (not CMD) so the identity-gen script runs
+    # Override the image ENTRYPOINT (not CMD) so the router's key is imported
     # before NLSR starts.  The image entrypoint is /usr/bin/nlsr; using
     # 'entrypoint:' replaces it entirely.
     entrypoint: ["/bin/bash", "/entrypoint.sh"]
@@ -254,7 +268,8 @@ services:
   # ── ndn-fwd-nlsr (ndn-rs with NLSR enabled, for G.04 interop witness) ─────────
   # Separate from the baseline ndn-fwd service so other compliance tests
   # are unaffected.  Uses configs/ndn-fwd-nlsr/ndn-fwd.toml which adds
-  # [routing.nlsr] and a point-to-point UDP face to nfd-nlsr.
+  # [routing.nlsr] and a point-to-point UDP face to nfd-nlsr; its
+  # entrypoint fills the PIB from the nlsr-pki volume.
   ndn-fwd-nlsr:
     build:
       context: ..
@@ -266,9 +281,15 @@ services:
     networks:
       ndn-net:
         ipv4_address: 172.30.0.30
+    depends_on:
+      nlsr-pki:
+        condition: service_completed_successfully
     volumes:
       - ./configs/ndn-fwd-nlsr/ndn-fwd.toml:/etc/ndn-fwd/config.toml:ro
+      - ./configs/ndn-fwd-nlsr/entrypoint.sh:/entrypoint.sh:ro
+      - nlsr-pki:/pki:ro
       - ndn-fwd-nlsr-sock:/run/ndn-fwd
+    entrypoint: ["/bin/bash", "/entrypoint.sh"]
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 6364 || exit 1"]
       interval: 5s

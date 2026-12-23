@@ -50,7 +50,7 @@ COPY ndn-radio-drivers  ndn-radio-drivers
 COPY ndn-fwd            ndn-fwd
 
 WORKDIR /workspace/ndn-fwd
-RUN cargo build --release --bin ndn-fwd -j "${CARGO_BUILD_JOBS}"
+RUN cargo build --release -p ndn-fwd -p ndn-tools --bin ndn-fwd --bin ndn-sec -j "${CARGO_BUILD_JOBS}"
 
 # ── Stage 2: runtime image ────────────────────────────────────────────────────
 FROM debian:trixie-slim
@@ -67,6 +67,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /workspace/ndn-fwd/target/release/ndn-fwd /usr/local/bin/ndn-fwd
+# Fills the PIB: keys, certificates and trust anchors.
+COPY --from=builder /workspace/ndn-fwd/target/release/ndn-sec /usr/local/bin/ndn-sec
 COPY ndn-fwd/binaries/ndn-fwd/ndn-fwd.default.toml /etc/ndn-fwd/config.toml
 
 RUN mkdir -p /etc/ndn-fwd/certs /run/ndn-fwd

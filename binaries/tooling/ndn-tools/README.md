@@ -120,6 +120,12 @@ ndn-sec keygen /ndn/mysite/router1               # key /ndn/mysite/router1/KEY/<
 ndn-sec certdump /ndn/mysite/router1             # key name, current cert name, algorithm, validity
 ndn-sec --pib /var/lib/ndn-fwd/pib list         # each key with its certificates
 ndn-sec anchor add /ndn/mysite/router1           # trust the identity's current certificate
+
+# One identity certifying another's key, each keeping its private key:
+ndn-sec certdump /ndn/mysite/router1 -o router1.req      # the self-signed certificate, base64
+ndn-sec certify router1.req --issuer /ndn/mysite -o router1.cert
+ndn-sec install router1.cert                     # back at router1
+ndn-sec install --anchor mysite.cert             # trust a certificate whose key is elsewhere
 ```
 
 The PIB directory defaults to `$NDN_PIB` or the platform default;

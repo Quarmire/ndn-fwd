@@ -3,11 +3,17 @@
 //! / LSA `InProcFace` pairs, builds the runtime `NlsrProtocol`, and
 //! queues the three Producer `serve` tasks plus their FIB writes.
 
+use std::path::Path;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use ndn_engine::{EngineBuilder, InstallableProtocol, PostBuildQueue, RoutingProtocol};
 use ndn_face::local::InProcFace;
 use ndn_packet::Name;
+use ndn_routing::NlsrSecurity;
+use ndn_routing::nlsr::{RouterKey, Verifier, may_certify};
+use ndn_security::cert_name::key_name_of;
+use ndn_security::{Certificate, FilePib, Keyring};
 use ndn_transport::FaceId;
 use tokio_util::sync::CancellationToken;
 
@@ -16,17 +22,30 @@ use crate::parse_name;
 pub struct NlsrInstaller {
     cfg: ndn_routing::NlsrConfig,
     own_router: Name,
+    security: Security,
     /// One pre-bound UDP face per neighbour; transports are already
     /// staged on the builder.
     neighbour_face_ids: Vec<(Name, FaceId)>,
 }
 
+impl NlsrInstaller {
+    /// The certificates to serve so that neighbours can verify this router.
+    pub fn certificates(&self) -> Vec<Bytes> {
+        self.security.certificates.clone()
+    }
+}
+
 /// Opens one UDP face per configured neighbour and stages it on the
 /// builder. Returns `None` if NLSR is disabled; an error if the network or
-/// router name is malformed. A neighbour or advertised prefix with a
-/// malformed name is skipped with an error log.
+/// router name is malformed, or if NLSR is to verify what it receives
+/// (`permissive_validation = false`) and the PIB at `pib_path` lacks the key
+/// or the anchor for it. A neighbour or advertised prefix with a malformed
+/// name is skipped with an error log. `keyring` holds the anchors the
+/// forwarder itself validates Data against.
 pub async fn prepare(
     fwd_config: &ndn_config::ForwarderConfig,
+    pib_path: &Path,
+    keyring: &Keyring,
     builder: &mut EngineBuilder,
 ) -> anyhow::Result<Option<NlsrInstaller>> {
     if !fwd_config.routing.nlsr.enabled {
@@ -88,6 +107,8 @@ pub async fn prepare(
         max_faces_per_prefix: nlsr_toml.max_faces_per_prefix,
     };
 
+    let security = load_security(fwd_config, &own_router, pib_path, keyring).await?;
+
     let mut neighbour_face_ids: Vec<(Name, FaceId)> = Vec::new();
     for (neighbour_name, n) in named_neighbors {
         let uri = &n.face_uri;
@@ -125,17 +146,174 @@ pub async fn prepare(
     Ok(Some(NlsrInstaller {
         cfg,
         own_router,
+        security,
         neighbour_face_ids,
     }))
+}
+
+/// What `[routing.nlsr]` makes of the PIB at `pib_path`.
+struct Security {
+    nlsr: Arc<NlsrSecurity>,
+    /// The certificates a neighbour needs to verify this router: its NLSR
+    /// key's and what the PIB holds above it.
+    certificates: Vec<Bytes>,
+}
+
+/// The router's key and the anchors, from the PIB the node uses. An error,
+/// which keeps the daemon from starting, when verification is on and either
+/// is missing: NLSR would refuse every neighbour, or every neighbour it.
+async fn load_security(
+    config: &ndn_config::ForwarderConfig,
+    router: &Name,
+    pib_path: &Path,
+    keyring: &Keyring,
+) -> anyhow::Result<Security> {
+    let refuse = |why: anyhow::Error| {
+        anyhow::anyhow!(
+            "NLSR is to verify the hellos and LSAs it receives, and cannot: {why:#}. The PIB at \
+             {pib} must hold an ECDSA P-256 key of the router {router} with a certificate (make \
+             one with `ndn-sec --pib {pib} keygen --type ecdsa {router}`, have it certified, and \
+             `ndn-sec --pib {pib} install <certificate>`) and the network's trust anchor \
+             (`ndn-sec --pib {pib} install --anchor <certificate>`). To run NLSR without \
+             verifying anything, so that anyone who can reach this router can change its \
+             routes, set [routing.nlsr] permissive_validation = true",
+            pib = pib_path.display(),
+        )
+    };
+    let pib = FilePib::open(pib_path, crate::keeper::process());
+    let key = match &pib {
+        Ok(pib) => router_key(pib, router).await,
+        Err(e) => Err(anyhow::anyhow!("the PIB does not open: {e}")),
+    };
+    let mut certificates = match &pib {
+        Ok(pib) => crate::own_certs::stored_certificates(pib),
+        Err(_) => Vec::new(),
+    };
+    let nlsr = if config.routing.nlsr.permissive_validation {
+        let key = key
+            .inspect_err(|e| {
+                tracing::warn!(
+                    target: "routing.nlsr",
+                    "NLSR sends unsigned hellos and LSAs, which a router that verifies refuses: {e:#}"
+                );
+            })
+            .ok()
+            .map(|(key, _)| key);
+        NlsrSecurity::Unverified { key }
+    } else {
+        let (key, certificate) = key.map_err(refuse)?;
+        let anchors: Vec<Certificate> = pib
+            .and_then(|pib| pib.trust_anchors())
+            .map_err(|e| refuse(e.into()))?
+            .into_iter()
+            // The router's own key as an anchor verifies no other router.
+            .filter(|a| !is_key_of(&a.key_name(), router))
+            .collect();
+        if let Some(why) = broken_chain(&certificates, &certificate, &anchors) {
+            tracing::warn!(
+                target: "routing.nlsr",
+                "NLSR: other routers may refuse this one: {why}"
+            );
+        }
+        let sec = &config.security;
+        if sec.validator_enabled
+            && matches!(sec.profile.as_str(), "default" | "")
+            && !anchors.iter().any(|a| keyring.is_anchor(&a.name))
+        {
+            tracing::warn!(
+                target: "routing.nlsr",
+                "NLSR: this forwarder validates Data itself ([security] profile = \"default\") \
+                 against anchors that are none of NLSR's, so no hello or LSA will reach NLSR: \
+                 the PIB's anchors are the forwarder's too once [security] identity names an \
+                 identity of it, such as {router}"
+            );
+        }
+        let verifier = Verifier::new(anchors).map_err(|e| {
+            refuse(anyhow::Error::from(e).context("the PIB holds no usable anchor"))
+        })?;
+        NlsrSecurity::Verified { key, verifier }
+    };
+    certificates.extend(nlsr.certificate());
+    Ok(Security {
+        nlsr: Arc::new(nlsr),
+        certificates,
+    })
+}
+
+/// This start's NLSR key, certified by the router's, and the certificate of
+/// the router's key that vouches for it: the newest valid one somebody else
+/// issued, else the self-signed one (for a router that is itself an anchor).
+async fn router_key(pib: &FilePib, router: &Name) -> anyhow::Result<(RouterKey, Certificate)> {
+    let key = pib
+        .default_key(router)?
+        .ok_or_else(|| anyhow::anyhow!("no key of {router} is in the PIB"))?;
+    let certificate = pib
+        .valid_cert_wires(&key)?
+        .into_iter()
+        .filter_map(|wire| Certificate::decode(&ndn_packet::Data::decode(wire).ok()?).ok())
+        .max_by_key(|c| {
+            let issued = c.issuer.as_deref().is_some_and(|i| key_name_of(i) != key);
+            (issued, c.valid_from, Arc::clone(&c.name))
+        })
+        .ok_or_else(|| anyhow::anyhow!("the key {key} has no certificate valid now"))?;
+    let signer = pib.get_signer(&key)?;
+    let issued = RouterKey::issue(router, signer, &certificate).await?;
+    Ok((issued, certificate))
+}
+
+fn is_key_of(key: &Name, identity: &Name) -> bool {
+    key.len() == identity.len() + 2 && key.has_prefix(identity)
+}
+
+/// Why a router that trusts `anchors` would refuse this one, whose key has
+/// `certificate`, going by the certificates it serves, if it would. Another
+/// router may still serve what is missing here, or hold other anchors.
+fn broken_chain(
+    served: &[Bytes],
+    certificate: &Certificate,
+    anchors: &[Certificate],
+) -> Option<String> {
+    let served: Vec<Certificate> = served
+        .iter()
+        .filter_map(|wire| Certificate::decode(&ndn_packet::Data::decode(wire.clone()).ok()?).ok())
+        .collect();
+    let mut cert = certificate;
+    for _ in 0..=served.len() {
+        let issuer = cert.issuer.as_deref()?;
+        let issuer_key = key_name_of(issuer);
+        if issuer_key == cert.key_name() {
+            return Some(format!("{} is self-signed", cert.name));
+        }
+        if !may_certify(&cert.name, issuer) {
+            return Some(format!(
+                "by NLSR's rules {issuer} may not certify {} (a `%C1.Router` is certified by a \
+                 `%C1.Operator` of its site, anything else by a name above it)",
+                cert.name
+            ));
+        }
+        if anchors.iter().any(|a| a.key_name() == issuer_key) {
+            return None;
+        }
+        let Some(next) = served.iter().find(|c| c.key_name() == issuer_key) else {
+            return Some(format!(
+                "the certificate of {issuer_key}, which certified {}, is neither an anchor nor in \
+                 the PIB (`ndn-sec install <certificate>`)",
+                cert.name
+            ));
+        };
+        cert = next;
+    }
+    Some("its certificates certify each other in a circle".to_owned())
 }
 
 impl InstallableProtocol for NlsrInstaller {
     fn install(self: Arc<Self>, builder: &mut EngineBuilder, post_build: &mut PostBuildQueue) {
         // Consumer faces whose Interests carry an NDNLPv2 NextHopFaceId
-        // (PSync/Hello pin each Interest to a neighbour face). The forwarder
-        // honours NextHopFaceId only from faces that opted into LocalFields
-        // (the FaceUpdateCommand contract NLSR-over-NFD relies on); enable it
-        // post-build on exactly these local consumer faces.
+        // (Hello, PSync, and LSA and certificate fetches pin each Interest to
+        // a neighbour face). The forwarder honours NextHopFaceId only from
+        // faces that opted into LocalFields (the FaceUpdateCommand contract
+        // NLSR-over-NFD relies on); enable it post-build on exactly these
+        // local consumer faces.
         let mut local_fields_face_ids = Vec::new();
         let mut hello_neighbor_handles = Vec::with_capacity(self.neighbour_face_ids.len());
         for (neighbour_name, _) in &self.neighbour_face_ids {
@@ -152,10 +330,15 @@ impl InstallableProtocol for NlsrInstaller {
             );
         }
 
-        let sync_lsa_consumer_id = builder.alloc_face_id();
-        let (sync_lsa_face, sync_lsa_handle) = InProcFace::new(sync_lsa_consumer_id, 256);
-        builder.add_face(sync_lsa_face);
-        local_fields_face_ids.push(sync_lsa_consumer_id);
+        let sync_consumer_id = builder.alloc_face_id();
+        let (sync_face, sync_handle) = InProcFace::new(sync_consumer_id, 256);
+        builder.add_face(sync_face);
+        local_fields_face_ids.push(sync_consumer_id);
+
+        let fetch_consumer_id = builder.alloc_face_id();
+        let (fetch_face, fetch_handle) = InProcFace::new(fetch_consumer_id, 256);
+        builder.add_face(fetch_face);
+        local_fields_face_ids.push(fetch_consumer_id);
 
         let hello_producer_id = builder.alloc_face_id();
         let (hp_face, hello_producer_handle) = InProcFace::new(hello_producer_id, 64);
@@ -169,12 +352,24 @@ impl InstallableProtocol for NlsrInstaller {
         let (lp_face, lsa_producer_handle) = InProcFace::new(lsa_producer_id, 256);
         builder.add_face(lp_face);
 
+        // A forwarder that validates Data refuses LSAs and signed sync
+        // state, whose names are not under their signers', unless told how
+        // they are signed.
+        for rule in self.cfg.schema_rules() {
+            builder.add_schema_rule(rule);
+        }
+
         let io = ndn_routing::nlsr::NlsrIo {
             neighbor_face_ids: self.neighbour_face_ids.clone(),
             hello_neighbor_handles,
-            sync_lsa_handle,
+            sync_handle,
+            fetch_handle,
         };
-        let nlsr = ndn_routing::NlsrProtocol::with_io(self.cfg.clone(), io);
+        let nlsr = ndn_routing::NlsrProtocol::with_io(
+            self.cfg.clone(),
+            Arc::clone(&self.security.nlsr),
+            io,
+        );
 
         builder
             .register_routing_protocol(Arc::clone(&nlsr) as Arc<dyn ndn_engine::RoutingProtocol>);

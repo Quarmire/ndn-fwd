@@ -79,6 +79,41 @@ enum Command {
     Certdump {
         /// NDN identity name.
         name: String,
+
+        /// Write the certificate itself, base64 as `ndnsec cert-dump`, to
+        /// this file (`-`: stdout) instead.
+        #[arg(short, long)]
+        out: Option<String>,
+    },
+
+    /// Certify another identity's key with a key of this PIB. The request is
+    /// that identity's self-signed certificate (`certdump -o`).
+    Certify {
+        /// Certificate file, raw TLV or base64; `-` reads from stdin.
+        request: String,
+
+        /// Identity whose key signs the certificate.
+        #[arg(long)]
+        issuer: String,
+
+        /// Certificate validity in days.
+        #[arg(long, default_value = "365")]
+        days: u64,
+
+        /// Output file for the certificate (base64); `-` writes to stdout.
+        #[arg(short, long, default_value = "-")]
+        out: String,
+    },
+
+    /// Store a certificate somebody else issued or published: this PIB's
+    /// key's, an issuer's on its chain (served beside it), or a trust anchor.
+    Install {
+        /// Certificate file, raw TLV or base64; `-` reads from stdin.
+        file: String,
+
+        /// Store it as a trust anchor.
+        #[arg(long)]
+        anchor: bool,
     },
 
     /// List all keys stored in the PIB.
@@ -178,8 +213,20 @@ fn main() -> anyhow::Result<()> {
         } => {
             cmd_keygen(&pib_path, &name, r#type, anchor, days, skip_if_exists)?;
         }
-        Command::Certdump { name } => {
-            cmd_certdump(&pib_path, &name)?;
+        Command::Certdump { name, out } => match out {
+            Some(out) => cmd_cert_export(&pib_path, &name, &out)?,
+            None => cmd_certdump(&pib_path, &name)?,
+        },
+        Command::Certify {
+            request,
+            issuer,
+            days,
+            out,
+        } => {
+            cmd_certify(&pib_path, &request, &issuer, days, &out)?;
+        }
+        Command::Install { file, anchor } => {
+            cmd_install(&pib_path, &file, anchor)?;
         }
         Command::List => {
             cmd_list(&pib_path)?;
@@ -387,7 +434,12 @@ fn cmd_import(
 /// Accept either a raw SafeBag TLV (starts with the 0x80 type byte) or a
 /// base64-encoded one (what `ndnsec export` emits). Returns the raw wire.
 fn normalize_safebag_bytes(input: &[u8]) -> Option<Vec<u8>> {
-    if input.first() == Some(&0x80) {
+    tlv_or_base64(input, 0x80)
+}
+
+/// `input` if it is a TLV of type `tlv`, or the one it is base64 of.
+fn tlv_or_base64(input: &[u8], tlv: u8) -> Option<Vec<u8>> {
+    if input.first() == Some(&tlv) {
         return Some(input.to_vec());
     }
     // Strip whitespace/newlines, then base64-decode.
@@ -399,7 +451,7 @@ fn normalize_safebag_bytes(input: &[u8]) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD
         .decode(&cleaned)
         .ok()
-        .filter(|w| w.first() == Some(&0x80))
+        .filter(|w| w.first() == Some(&tlv))
 }
 
 /// Resolve a passphrase from the `--password` flag or an interactive/piped
@@ -486,6 +538,117 @@ fn cmd_certdump(pib_path: &PathBuf, name_str: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Write `name_str`'s current certificate as Data, for `ndn-sec certify`,
+/// `ndn-sec install` or an `ndnsec` user.
+fn cmd_cert_export(pib_path: &PathBuf, name_str: &str, out: &str) -> anyhow::Result<()> {
+    let identity = parse_name(name_str)?;
+    let pib = open_pib(pib_path)?;
+    let wire = find_key_name(&pib, &identity)
+        .and_then(|key| pib.get_issued_cert(&key).transpose())
+        .ok_or_else(|| anyhow::anyhow!("No certificate for {name_str}."))??;
+    write_cert(&wire, out)
+}
+
+/// `wire` in base64 (as `ndnsec cert-dump`) to the file `out`, or stdout.
+fn write_cert(wire: &[u8], out: &str) -> anyhow::Result<()> {
+    let mut text = base64::engine::general_purpose::STANDARD.encode(wire);
+    text.push('\n');
+    if out == "-" {
+        std::io::stdout().write_all(text.as_bytes())?;
+    } else {
+        std::fs::write(out, text).map_err(|e| anyhow::anyhow!("write {out}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The certificate in `file` (`-`: stdin), raw TLV or base64, and its Data.
+fn read_cert(file: &str) -> anyhow::Result<(Certificate, ndn_packet::Data)> {
+    let mut raw = Vec::new();
+    if file == "-" {
+        std::io::stdin().read_to_end(&mut raw)?;
+    } else {
+        raw = std::fs::read(file).map_err(|e| anyhow::anyhow!("read {file}: {e}"))?;
+    }
+    let wire = tlv_or_base64(&raw, ndn_packet::tlv_type::DATA as u8)
+        .ok_or_else(|| anyhow::anyhow!("{file} is neither certificate Data nor base64 of it"))?;
+    let data = ndn_packet::Data::decode(Bytes::from(wire))
+        .map_err(|e| anyhow::anyhow!("{file}: not a Data packet: {e:?}"))?;
+    if !ndn_security::cert_name::is_cert_name(&data.name) {
+        anyhow::bail!("{file}: {} is not a certificate name", data.name);
+    }
+    let cert =
+        Certificate::decode(&data).map_err(|e| anyhow::anyhow!("{file}: no certificate: {e}"))?;
+    Ok((cert, data))
+}
+
+/// Certify the key of the certificate in `request` with `issuer`'s key.
+fn cmd_certify(
+    pib_path: &PathBuf,
+    request: &str,
+    issuer: &str,
+    days: u64,
+    out: &str,
+) -> anyhow::Result<()> {
+    let (subject, _) = read_cert(request)?;
+    let key_name = subject.key_name();
+    // Self-signed: whoever asks holds the key (as `ndnsec cert-gen` checks).
+    let signed = subject.signed_region.as_deref().unwrap_or_default();
+    let signature = subject.sig_value.as_deref().unwrap_or_default();
+    let own = ndn_security::verify_public_key_signature(
+        subject.sig_type,
+        signed,
+        signature,
+        &subject.public_key,
+    );
+    if !matches!(own, Ok(ndn_security::VerifyOutcome::Valid)) {
+        anyhow::bail!("{} is not signed by its own key", subject.name);
+    }
+    let pib = open_pib(pib_path)?;
+    let issuer_key = find_key_name(&pib, &parse_name(issuer)?)
+        .ok_or_else(|| anyhow::anyhow!("No key for {issuer}."))?;
+    let mgr = SecurityManager::new();
+    mgr.register_signer(issuer_key.clone(), pib.get_signer(&issuer_key)?);
+    let cert = tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(mgr.certify(
+            &key_name,
+            subject.public_key.clone(),
+            &issuer_key,
+            days * 24 * 3600 * 1_000,
+        ))?;
+    let wire = cert
+        .data_wire()
+        .ok_or_else(|| anyhow::anyhow!("the certificate has no wire"))?;
+    write_cert(&wire, out)?;
+    eprintln!("Issued {}", cert.name);
+    Ok(())
+}
+
+/// Store the certificate in `file`: as a trust anchor, as a certificate of a
+/// key the PIB holds, or else among the issuer certificates a forwarder
+/// serves beside its own.
+fn cmd_install(pib_path: &PathBuf, file: &str, make_anchor: bool) -> anyhow::Result<()> {
+    let (cert, data) = read_cert(file)?;
+    let pib = FilePib::new(pib_path, ndn_tools_core::keeper::process())?;
+    let key_name = cert.key_name();
+    let stored_as = if make_anchor {
+        pib.add_trust_anchor(&key_name, &cert)?;
+        "a trust anchor"
+    } else if pib.list_keys()?.contains(&key_name) {
+        let held = pib.get_signer(&key_name)?.public_key();
+        if held.as_ref() != Some(&cert.public_key) {
+            anyhow::bail!("{} is of another key of that name", cert.name);
+        }
+        pib.store_issued_cert(&key_name, data.raw())?;
+        "a certificate of this PIB's key"
+    } else {
+        ndn_cert::issuers::keep_issuer_certs(pib.root(), std::slice::from_ref(&data))?;
+        "an issuer's certificate"
+    };
+    println!("Installed {} as {stored_as}.", cert.name);
+    Ok(())
+}
+
 fn cmd_list(pib_path: &PathBuf) -> anyhow::Result<()> {
     let pib = open_pib(pib_path)?;
     let keys = pib.list_keys()?;
@@ -540,12 +703,29 @@ fn cmd_anchor_add(pib_path: &PathBuf, name_str: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Remove the anchors of `name_str`'s keys. An anchor need not have its key
+/// in the PIB (`ndn-sec install --anchor`), so the anchors are looked at.
 fn cmd_anchor_remove(pib_path: &PathBuf, name_str: &str) -> anyhow::Result<()> {
     let identity = parse_name(name_str)?;
     let pib = open_pib(pib_path)?;
-    let key_name =
-        find_key_name(&pib, &identity).ok_or_else(|| anyhow::anyhow!("No key for {name_str}."))?;
-    pib.remove_trust_anchor(&key_name)?;
+    let of_identity = |key: &Name| {
+        key.has_prefix(&identity)
+            && key
+                .components()
+                .get(identity.len())
+                .is_some_and(|c| c.value.as_ref() == b"KEY")
+    };
+    let anchors: Vec<Name> = pib
+        .list_anchors()?
+        .into_iter()
+        .filter(of_identity)
+        .collect();
+    if anchors.is_empty() {
+        anyhow::bail!("No trust anchor for {name_str}.");
+    }
+    for key_name in &anchors {
+        pib.remove_trust_anchor(key_name)?;
+    }
     println!("Removed {name_str} from trust anchors.");
     Ok(())
 }
@@ -652,4 +832,70 @@ fn format_unix_secs(secs: u64) -> String {
 
 fn hex_encode(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `/net` certifies the key `/net/a` made in a PIB of its own, and `a`
+    /// installs the certificate and the root as its anchor: what the config
+    /// reference tells an NLSR operator to run.
+    #[test]
+    fn one_pib_certifies_a_key_of_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name).display().to_string();
+        let pib = |name: &str| {
+            let path = dir.path().join(name);
+            let pib = FilePib::create(&path, None, ndn_security::KeyStore::File).unwrap();
+            (path, pib)
+        };
+        let (root_path, root) = pib("root");
+        let (a_path, a) = pib("a");
+        let net = parse_name("/net").unwrap();
+        cmd_keygen(&root_path, "/net", KeyType::Ecdsa, false, 365, false).unwrap();
+        cmd_keygen(&a_path, "/net/a", KeyType::Ecdsa, false, 365, false).unwrap();
+        cmd_cert_export(&root_path, "/net", &file("root.cert")).unwrap();
+        cmd_cert_export(&a_path, "/net/a", &file("a.req")).unwrap();
+        cmd_certify(&root_path, &file("a.req"), "/net", 30, &file("a.cert")).unwrap();
+        cmd_install(&a_path, &file("a.cert"), false).unwrap();
+        cmd_install(&a_path, &file("root.cert"), true).unwrap();
+
+        let root_key = root.default_key(&net).unwrap().unwrap();
+        let key = find_key_name(&a, &parse_name("/net/a").unwrap()).unwrap();
+        let issued = a
+            .certs(&key)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.issuer.as_deref() == Some(&root_key))
+            .expect("a certificate of /net/a's key by /net's");
+        let anchors = a.trust_anchors().unwrap();
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].key_name(), root_key);
+        let verified = ndn_security::verify_public_key_signature(
+            issued.sig_type,
+            &issued.signed_region.unwrap(),
+            &issued.sig_value.unwrap(),
+            &anchors[0].public_key,
+        );
+        assert!(matches!(verified, Ok(ndn_security::VerifyOutcome::Valid)));
+
+        // Only the holder of a key asks for its certificate: what /net
+        // issued is not signed by /net/a's key.
+        assert!(cmd_certify(&root_path, &file("a.cert"), "/net", 30, &file("x")).is_err());
+        // A certificate of a key this PIB lacks is an issuer's.
+        cmd_install(&root_path, &file("a.cert"), false).unwrap();
+        assert_eq!(ndn_cert::issuers::stored_issuer_certs(root.root()).len(), 1);
+        // An anchor without its key can be removed.
+        cmd_anchor_remove(&a_path, "/net").unwrap();
+        assert!(a.trust_anchors().unwrap().is_empty());
+
+        // The certificate of another key under this key's name is not its.
+        let other = SecurityManager::new();
+        other.generate_ecdsa_p256(key.clone()).unwrap();
+        let public = other.get_signer_sync(&key).unwrap().public_key().unwrap();
+        let mislabelled = other.issue_self_signed(&key, public, 1_000_000).unwrap();
+        write_cert(&mislabelled.data_wire().unwrap(), &file("wrong.cert")).unwrap();
+        assert!(cmd_install(&a_path, &file("wrong.cert"), false).is_err());
+    }
 }

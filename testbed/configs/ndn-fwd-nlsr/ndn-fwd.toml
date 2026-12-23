@@ -17,8 +17,14 @@ pipeline_channel_cap = 4096
 variant     = "lru"
 capacity_mb = 16
 
+# The PIB entrypoint.sh fills from configs/nlsr-pki: the router's key and
+# certificate, the certificates above it, and the network's root as anchor.
+# The forwarder runs as the router, so that the anchor is its own too and it
+# passes on the Data NLSR then verifies.
 [security]
-profile = "disabled"
+identity = "/test/r-nlsr/%C1.Router/r2"
+pib_path = "/var/lib/ndn-fwd/pib"
+profile  = "default"
 
 [security.mgmt]
 require_signed_commands = false
@@ -50,10 +56,9 @@ network  = "/test"
 router   = "/test/r-nlsr/%C1.Router/r2"
 name_prefixes = ["/test/r2/data"]
 
-# permissive_validation is currently a declared config knob with no effect:
-# NlsrProtocol does not yet call the engine Validator on received LSAs.
-# Setting true makes the intent explicit while the wiring is absent.
-permissive_validation = true
+# Hellos and LSAs are verified (the default, stated): each must be signed by
+# the NLSR key of the router it is from, certified up to the PIB's anchor.
+permissive_validation = false
 
 # Reduced intervals for the two-node witness so convergence fits in 90 s.
 # Production defaults: hello=60, adj_lsa_build=10, routing_calc=15.

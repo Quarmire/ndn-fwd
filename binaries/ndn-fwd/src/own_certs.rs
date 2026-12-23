@@ -14,37 +14,18 @@
 //! and each signing identity's.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use bytes::Bytes;
 use ndn_cert::namespace::{CA_CERT_FILE, CA_DIR, DEVICE_CERT_FILE};
-use ndn_engine::ForwarderEngine;
-use ndn_packet::Name;
-use ndn_security::{FilePib, Keyring};
-use tokio_util::sync::CancellationToken;
+use ndn_security::FilePib;
 
 pub(crate) use ndn_namespace::publish::OwnCertificates;
-
-/// Serve the certificates stored in `pib` (none without a PIB) and the
-/// ones the engine's key store caches for `signing_keys`, as
-/// [`OwnCertificates::spawn`] does.
-pub(crate) fn spawn(
-    engine: &ForwarderEngine,
-    pib: Option<&FilePib>,
-    signing_keys: &[Name],
-    keyring: &Keyring,
-    cancel: CancellationToken,
-    tasks: &tokio_util::task::TaskTracker,
-) -> Arc<OwnCertificates> {
-    let stored = pib.map(stored_certificates).unwrap_or_default();
-    OwnCertificates::spawn(engine, stored, signing_keys, keyring, cancel, tasks)
-}
 
 /// The certificate Data the PIB at `pib` stores: every valid certificate of
 /// each key, a root device's CA and device certificates (of every
 /// namespace it is the root of), and the issuer certificates kept beside
 /// the PIB.
-fn stored_certificates(pib: &FilePib) -> Vec<Bytes> {
+pub(crate) fn stored_certificates(pib: &FilePib) -> Vec<Bytes> {
     let mut certs: Vec<Bytes> = pib
         .list_keys()
         .unwrap_or_default()
@@ -96,13 +77,15 @@ fn read_if_present(path: &Path) -> Option<Bytes> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use ndn_app::{EngineAppExt, ShutdownHandle};
-    use ndn_engine::{EngineBuilder, EngineConfig};
-    use ndn_packet::Data;
+    use ndn_engine::{EngineBuilder, EngineConfig, ForwarderEngine};
     use ndn_packet::encode::InterestBuilder;
-    use ndn_security::{CertCache, SecurityProfile, Validator};
+    use ndn_packet::{Data, Name};
+    use ndn_security::{CertCache, Keyring, SecurityProfile, Validator};
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 
@@ -122,9 +105,9 @@ mod tests {
             .unwrap();
         // Answers come from the server, not the content store.
         engine.cs().set_serve(false);
-        let own = spawn(
+        let own = OwnCertificates::spawn(
             &engine,
-            Some(pib),
+            stored_certificates(pib),
             &[],
             keyring,
             cancel.child_token(),
@@ -299,9 +282,9 @@ mod tests {
             .unwrap();
         engine.cs().set_serve(false);
         let cancel = CancellationToken::new();
-        let _own = spawn(
+        let _own = OwnCertificates::spawn(
             &engine,
-            None,
+            Vec::new(),
             std::slice::from_ref(kc.key_name()),
             &keyring,
             cancel.child_token(),

@@ -1194,7 +1194,16 @@ async fn main() -> Result<()> {
     // binds) in `prepare`; InProcFace pairs, FIB writes, neighbour seeds,
     // and Producer mounts run via `install` + `PostBuildQueue`.
     let mut post_build = ndn_engine::PostBuildQueue::new();
-    if let Some(installer) = installs::nlsr::prepare(&fwd_config, &mut builder).await? {
+    let mut nlsr_certificates = Vec::new();
+    if let Some(installer) = installs::nlsr::prepare(
+        &fwd_config,
+        &pib_root(&fwd_config),
+        &trust_keyring,
+        &mut builder,
+    )
+    .await?
+    {
+        nlsr_certificates = installer.certificates();
         builder = builder.install(std::sync::Arc::new(installer), &mut post_build);
     }
     let dv_installer = installs::dv::prepare(
@@ -1274,6 +1283,35 @@ async fn main() -> Result<()> {
         }
     }
 
+    // This node's certificates, by name, so a peer validating its Data can
+    // fetch the chain from it (the CA serves the certificates it issued):
+    // the PIB's, and those of every key it signs with — the node key (an
+    // ephemeral key has no PIB) and each signing identity's.
+    let signing_keys: Vec<ndn_packet::Name> = active_identity
+        .as_ref()
+        .map(|identity| {
+            std::iter::once(identity.current().0)
+                .chain(identity.signing_identities().into_iter().map(|s| s.key))
+                .collect()
+        })
+        .unwrap_or_default();
+    // And NLSR's key's, with what the PIB holds above it, which a neighbour
+    // asks for as soon as it hears from this router: before the producers
+    // below answer.
+    let mut stored = pib
+        .as_deref()
+        .map(own_certs::stored_certificates)
+        .unwrap_or_default();
+    stored.extend(nlsr_certificates);
+    let own_certs = own_certs::OwnCertificates::spawn(
+        &engine,
+        stored,
+        &signing_keys,
+        &trust_keyring,
+        cancel.child_token(),
+        &tasks,
+    );
+
     post_build.apply(&engine, &cancel);
 
     boot::install_routes(&engine, &fwd_config.routes, &face_ids_by_index);
@@ -1344,26 +1382,6 @@ async fn main() -> Result<()> {
     // contexts this node holds.
     let ca_issued = ndn_cert::HostIssued::new(ca_issued, Arc::clone(&trust_keyring));
 
-    // This node's certificates, by name, so a peer validating its Data can
-    // fetch the chain from it (the CA serves the certificates it issued):
-    // the PIB's, and those of every key it signs with — the node key (an
-    // ephemeral key has no PIB) and each signing identity's.
-    let signing_keys: Vec<ndn_packet::Name> = active_identity
-        .as_ref()
-        .map(|identity| {
-            std::iter::once(identity.current().0)
-                .chain(identity.signing_identities().into_iter().map(|s| s.key))
-                .collect()
-        })
-        .unwrap_or_default();
-    let own_certs = own_certs::spawn(
-        &engine,
-        pib.as_deref(),
-        &signing_keys,
-        &trust_keyring,
-        cancel.child_token(),
-        &tasks,
-    );
     // A ForwardingHint naming this device (or a name under it) has reached
     // it: forwarded by name. One naming its namespace has not.
     if let Some(identity) = &active_identity {

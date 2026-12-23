@@ -128,6 +128,7 @@ corresponding fix lands.
 | F.03 FaceUri schemes incomplete | MAJOR | `tests/audit/f03_faceuri_schemes.sh` | FAIL |
 | G.03 PSync IBF not wire-compatible | BLOCKER | `tests/audit/g03_psync_interop.sh` | FAIL |
 | G.04 NLSR route convergence | MAJOR | `tests/audit/g04_nlsr_interop.sh` | PASS |
+| G.04 NLSR verification: hellos and LSAs signed and verified both ways with C++ NLSR; its refusal of ours unsigned | MAJOR | `tests/interop/nlsr_verified.sh` (podman or docker, no image build) | PASS |
 
 **Not an exhaustive list** — add new rows whenever the audit is
 updated or a new finding surfaces. A finding without a witness
