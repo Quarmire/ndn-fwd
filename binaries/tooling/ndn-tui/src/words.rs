@@ -627,6 +627,15 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
         "validation-disabled" => {
             "validation is off on this device, so it manages no trust rules".to_owned()
         }
+        "face-gone" => "the connection this command came on closed before the forwarder \
+                        handled it: connect again and send it again"
+            .to_owned(),
+        "face-not-allowed" => format!(
+            "the face was opened for another program, which may only register its own names \
+             and those the person granted it, and not this{}: use a name it was granted, or \
+             grant that prefix first",
+            w.wrap("name", " (", ")")
+        ),
 
         "context-not-held" => format!(
             "this device does not follow {ns}: follow it on the Trusted prefixes screen first"
