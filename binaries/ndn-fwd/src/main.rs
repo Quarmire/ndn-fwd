@@ -1195,12 +1195,8 @@ async fn main() -> Result<()> {
     // and Producer mounts run via `install` + `PostBuildQueue`.
     let mut post_build = ndn_engine::PostBuildQueue::new();
     let mut nlsr_certificates = Vec::new();
-    if let Some(installer) = installs::nlsr::prepare(
-        &fwd_config,
-        &pib_root(&fwd_config),
-        &mut builder,
-    )
-    .await?
+    if let Some(installer) =
+        installs::nlsr::prepare(&fwd_config, &pib_root(&fwd_config), &mut builder).await?
     {
         nlsr_certificates = installer.certificates();
         builder = builder.install(std::sync::Arc::new(installer), &mut post_build);
