@@ -24,9 +24,6 @@ ignore = [
   # quinn-proto out-of-order reassembly memory exhaustion. Reached only via
   # the optional WebTransport/QUIC face; tracked for a quinn bump. SECURITY: revisit.
   "RUSTSEC-2026-0185",
-  # `Error::downcast_mut` unsoundness in a transitive dep; no exploitation path
-  # in-tree. Revisit when the upstream fix lands.
-  "RUSTSEC-2026-0190",
 ]
 
 [licenses]
