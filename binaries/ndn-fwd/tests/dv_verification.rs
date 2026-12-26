@@ -270,16 +270,17 @@ fn by_the_references_schema_a_key_signs_as_its_own_router_only() {
     let _daemon = start(dir.path(), &conf);
 
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    // Until the daemon says `expected`, what `signer` has to say as `/net/b`.
-    let as_b = |signer: &Ed25519Signer, expected: &str| {
+    // Until the daemon says `expected` `times` times, what `signer` has to
+    // say as `/net/b`, started at `boot`.
+    let as_b_since = |boot: u64, signer: &Ed25519Signer, expected: &str, times: usize| {
         let state = ndn_sync::StateEntry {
             name: name("/net/b"),
-            boot: 5,
+            boot,
             seq: 1,
         };
         let state = ndn_sync::encode_svs_data(&[state]);
         let deadline = Instant::now() + Duration::from_secs(30);
-        while !said(dir.path()).contains(expected) {
+        while said(dir.path()).matches(expected).count() < times {
             assert!(Instant::now() < deadline, "{}", said(dir.path()));
             let data = DataBuilder::new(name("/localhop/net/b/32=DV/32=ADV/32=SYNC"), &state)
                 .sign_with_sync(signer)
@@ -292,9 +293,23 @@ fn by_the_references_schema_a_key_signs_as_its_own_router_only() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
+    let as_b = |signer, expected| as_b_since(5, signer, expected, 1);
     as_b(&c, "may not sign for /net/b");
     const HEARD: &str = "neighbour face binding changed";
     assert!(!said(dir.path()).contains(HEARD), "c passed for b");
+    // If it is this router's clock that is wrong, it hears nobody: that is
+    // said aloud, once.
+    let ahead = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 2 * 86_400;
+    as_b_since(ahead, &b, "err=refused: it says", 3);
+    let warned = said(dir.path())
+        .lines()
+        .filter(|line| line.contains("WARN") && line.contains("more than a day ahead"))
+        .count();
+    assert_eq!(warned, 1, "{}", said(dir.path()));
     as_b(&b, HEARD);
 }
 

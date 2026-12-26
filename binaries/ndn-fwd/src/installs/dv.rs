@@ -19,7 +19,7 @@ use ndn_routing::protocols::dv::signing::{
     DvTrust, TrustedKey, dv_identity, is_public_key, router_of_key, signable, unsignable,
 };
 use ndn_security::cert_name::key_name_of;
-use ndn_security::{Certificate, FilePib, LvsModel, Signer};
+use ndn_security::{Certificate, FilePib, LvsModel, Signer, spki};
 use ndn_transport::FaceId;
 
 use crate::parse_name;
@@ -201,7 +201,7 @@ fn load_trust(
                 .iter()
                 .find(|k| key_name_of(&k.name) == key_name_of(&key.name))
             {
-                Some(first) if first.public_key != key.public_key => lacking.push(format!(
+                Some(first) if bare(&first.public_key) != bare(&key.public_key) => lacking.push(format!(
                     "the trusted key {} is listed twice, with different public keys: remove the \
                      entry that is not the router's",
                     key_name_of(&key.name)
@@ -238,7 +238,9 @@ fn load_trust(
                     own.names[0]
                 ));
             }
-            lacking.extend(lax(schema, network, router, &own.names, &keys));
+            if let Some(why) = lax(schema, network, router, &own.names, &keys) {
+                tracing::warn!(target: "routing.dv", "DV: {why}");
+            }
         }
         _ => {}
     }
@@ -258,9 +260,18 @@ fn load_trust(
     Ok(DvTrust::verified(own.signer, keys, schema).serving(certificates))
 }
 
-/// Why `schema` keeps the routers no better apart than no schema would, if it
-/// lets the key of one, `router`'s called one of `own` among them, sign as
-/// another.
+/// The octets of an Ed25519 key wrapped in DER, else `key` as it is: one key
+/// may be listed both ways.
+fn bare(key: &[u8]) -> Bytes {
+    match spki::unwrap_ed25519(key) {
+        Some(raw) => Bytes::copy_from_slice(&raw),
+        None => Bytes::copy_from_slice(key),
+    }
+}
+
+/// What to know when `schema` lets the key of one router, `router`'s called
+/// one of `own` among them, sign as another: this router does not take that
+/// ([`DvTrust::check`]), those that go by the schema alone do.
 fn lax(
     schema: &LvsModel,
     network: &Name,
@@ -280,8 +291,12 @@ fn lax(
                 let signed = signable(schema, network, other, key)?;
                 Some(format!(
                     "the schema lets the key {key} of {router} sign {signed}, which is \
-                     {other}'s: {router} could pass for {other}. Have its rules capture the \
-                     router (<router>) in the names of the Data and of the key alike"
+                     {other}'s. This router refuses that all the same, but at routers that go \
+                     by the schema alone, as ndnd's do, {router} can pass for {other}. A schema \
+                     keeps them apart that captures the router's whole name in the names of the \
+                     Data and of the key alike; ndnd's captures the last component only, which \
+                     is enough when every router's name is one component longer than the \
+                     network's"
                 ))
             })
     })
@@ -442,7 +457,7 @@ fn build_dv_status_tlv(dv: &ndn_routing::protocols::dv::DvProtocol) -> bytes::By
 mod tests {
     use ndn_packet::encode::DataBuilder;
     use ndn_security::cert_name::new_key_name;
-    use ndn_security::{KeyStore, SecurityManager, SignWith as _, spki};
+    use ndn_security::{KeyStore, SecurityManager, SignWith as _};
 
     use super::*;
 
@@ -526,30 +541,45 @@ mod tests {
         let load =
             |toml: &DvTrustTomlConfig| load_trust(toml, &name("/net"), &name("/net/a"), &pib);
         assert!(load(&toml).is_ok(), "the same key twice");
+        let wrapped = dir.path().join("wrapped");
+        let raw = b.public_key[..].try_into().unwrap();
+        std::fs::write(&wrapped, spki::wrap_ed25519(raw)).unwrap();
+        toml.trusted_keys[1].public_key_file = wrapped.display().to_string();
+        assert!(load(&toml).is_ok(), "the same key, wrapped and bare");
         toml.trusted_keys[1].public_key_file = bare.display().to_string();
         let why = load(&toml).err().unwrap().to_string();
         assert!(why.contains("listed twice"), "{why}");
     }
 
-    /// A schema that ties the key to no router lets b pass for c.
+    /// A schema that ties the key to no router lets b pass for a at routers
+    /// that go by it alone, which this one does not.
     #[test]
-    fn a_schema_that_lets_one_router_sign_for_another_is_refused() {
+    fn a_schema_that_lets_one_router_sign_for_another_changes_nothing_here() {
         let dir = tempfile::tempdir().unwrap();
         let (pib, _, _) = router(dir.path(), "a");
         let schema = dir.path().join("schema.tlv");
         let loose = SCHEMA.replace("<router>", "_");
         let binary = ndn_security::compile_lvs_to_binary(&loose).unwrap();
         std::fs::write(&schema, binary).unwrap();
-        let (_, _, b) = router(dir.path(), "b");
+        let (_, b, b_cert) = router(dir.path(), "b");
+        let (_, _, c_cert) = router(dir.path(), "c");
         let toml = DvTrustTomlConfig {
             mode: Some("lvs".to_owned()),
-            trusted_keys: vec![listed(dir.path(), "b", &b)],
+            trusted_keys: vec![
+                listed(dir.path(), "b", &b_cert),
+                listed(dir.path(), "c", &c_cert),
+            ],
             schema_file: Some(schema.display().to_string()),
         };
-        let why = load_trust(&toml, &name("/net"), &name("/net/a"), &pib);
-        let why = why.err().expect("refused").to_string();
-        assert!(why.contains(&b.name.to_string()), "{why}");
-        assert!(why.contains("/localhop/net/a/"), "{why}");
+        let trust = load_trust(&toml, &name("/net"), &name("/net/a"), &pib).unwrap();
+        assert!(takes(&trust, "b", &b));
+        assert!(!takes(&trust, "c", &b), "b's key spoke for c");
+        // For those routers' sake it is said at start.
+        let schema = super::schema(toml.schema_file.as_deref()).unwrap();
+        let keys: Vec<_> = toml.trusted_keys.iter().map(trusted_key).collect();
+        let keys = keys.into_iter().collect::<Result<Vec<_>, _>>().unwrap();
+        let why = lax(&schema, &name("/net"), &name("/net/a"), &[], &keys).unwrap();
+        assert!(why.contains("/localhop/net/c/"), "{why}");
     }
 
     /// DV serves what a neighbour verifies its own key by, and no other
