@@ -129,7 +129,7 @@ corresponding fix lands.
 | G.03 PSync IBF not wire-compatible | BLOCKER | `tests/audit/g03_psync_interop.sh` | FAIL |
 | G.04 NLSR route convergence | MAJOR | `tests/audit/g04_nlsr_interop.sh` | PASS |
 | G.04 NLSR verification: hellos and LSAs signed and verified both ways with C++ NLSR; its refusal of ours unsigned | MAJOR | `tests/interop/nlsr_verified.sh` (podman or docker, no image build) | PASS |
-| G.05 DV verification: Sync Interests and advertisements signed and verified both ways with ndnd; each refusing the other's unsigned | MAJOR | `tests/interop/dv_verified.sh` (podman or docker, no image build) | NOT RUN |
+| G.05 DV verification: Sync Interests and advertisements signed and verified both ways with ndnd; each refusing the other's unsigned | MAJOR | `tests/interop/dv_verified.sh` (podman or docker, no image build) | PASS 2/2 (2026-12-26, all four cases) |
 
 **Not an exhaustive list** — add new rows whenever the audit is
 updated or a new finding surfaces. A finding without a witness

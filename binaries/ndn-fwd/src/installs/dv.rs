@@ -16,7 +16,7 @@ use ndn_engine::{EngineBuilder, InstallableProtocol, PostBuildQueue, RoutingProt
 use ndn_face::local::InProcFace;
 use ndn_packet::{Data, Name};
 use ndn_routing::protocols::dv::signing::{
-    DvTrust, TrustedKey, dv_identity, is_public_key, router_of_key, unsignable,
+    DvTrust, TrustedKey, dv_identity, is_public_key, router_of_key, signable, unsignable,
 };
 use ndn_security::cert_name::key_name_of;
 use ndn_security::{Certificate, FilePib, LvsModel, Signer};
@@ -158,10 +158,10 @@ fn load_trust(
         })
     });
     // For routers that verify by certificates, as the reference's do.
-    let certificates = pib
-        .as_ref()
-        .map(crate::own_certs::stored_certificates)
-        .unwrap_or_default();
+    let certificates = match (&pib, &own) {
+        (Ok(pib), Ok(own)) => own_chain(pib, &own.names[0]),
+        _ => Vec::new(),
+    };
 
     let mode = match toml.mode.as_deref() {
         Some(mode @ ("static" | "lvs")) => mode,
@@ -190,14 +190,25 @@ fn load_trust(
     };
 
     let mut lacking = Vec::new();
-    let mut keys = Vec::new();
+    let mut keys: Vec<TrustedKey> = Vec::new();
     // A router's own key verifies no other: one list may serve them all.
     let own_identity = dv_identity(router);
     let mut listed = false;
     for key in &toml.trusted_keys {
-        match trusted_key(key, mode == "static") {
+        match trusted_key(key) {
             Ok(key) if key_name_of(&key.name).has_prefix(&own_identity) => {}
-            Ok(key) => keys.push(key),
+            Ok(key) => match keys
+                .iter()
+                .find(|k| key_name_of(&k.name) == key_name_of(&key.name))
+            {
+                Some(first) if first.public_key != key.public_key => lacking.push(format!(
+                    "the trusted key {} is listed twice, with different public keys: remove the \
+                     entry that is not the router's",
+                    key_name_of(&key.name)
+                )),
+                Some(_) => {}
+                None => keys.push(key),
+            },
             Err(why) => {
                 listed = true;
                 lacking.push(format!("the trusted key {}: {why}", key.name));
@@ -227,6 +238,7 @@ fn load_trust(
                     own.names[0]
                 ));
             }
+            lacking.extend(lax(schema, network, router, &own.names, &keys));
         }
         _ => {}
     }
@@ -244,6 +256,59 @@ fn load_trust(
         "DV verifies what it receives"
     );
     Ok(DvTrust::verified(own.signer, keys, schema).serving(certificates))
+}
+
+/// Why `schema` keeps the routers no better apart than no schema would, if it
+/// lets the key of one, `router`'s called one of `own` among them, sign as
+/// another.
+fn lax(
+    schema: &LvsModel,
+    network: &Name,
+    router: &Name,
+    own: &[Name],
+    keys: &[TrustedKey],
+) -> Option<String> {
+    let all: Vec<(&Name, Name)> = keys
+        .iter()
+        .filter_map(|key| Some((&key.name, router_of_key(&key.name)?)))
+        .chain(own.iter().map(|name| (name, router.clone())))
+        .collect();
+    all.iter().find_map(|(key, router)| {
+        all.iter()
+            .filter(|(_, other)| other != router)
+            .find_map(|(_, other)| {
+                let signed = signable(schema, network, other, key)?;
+                Some(format!(
+                    "the schema lets the key {key} of {router} sign {signed}, which is \
+                     {other}'s: {router} could pass for {other}. Have its rules capture the \
+                     router (<router>) in the names of the Data and of the key alike"
+                ))
+            })
+    })
+}
+
+/// The certificates in `pib` of `key`, of the key that issued them, and so
+/// on: what another router verifies `key` by.
+fn own_chain(pib: &FilePib, key: &Name) -> Vec<Bytes> {
+    let stored: Vec<(Certificate, Bytes)> = crate::own_certs::stored_certificates(pib)
+        .into_iter()
+        .filter_map(|wire| {
+            let data = Data::decode(wire.clone()).ok()?;
+            Some((Certificate::decode(&data).ok()?, wire))
+        })
+        .collect();
+    let mut keys = vec![key.clone()];
+    let mut chain = Vec::new();
+    let mut next = 0;
+    while let Some(key) = keys.get(next).cloned() {
+        next += 1;
+        for (cert, wire) in stored.iter().filter(|(cert, _)| cert.key_name() == key) {
+            chain.push(wire.clone());
+            let issuer = cert.issuer.as_deref().map(key_name_of);
+            keys.extend(issuer.filter(|issuer| !keys.contains(issuer)));
+        }
+    }
+    chain
 }
 
 /// The key this router signs with.
@@ -265,11 +330,10 @@ fn own_key(pib: &FilePib, router: &Name) -> Result<OwnKey, String> {
     Ok(OwnKey { signer, names })
 }
 
-/// The key `toml` lists. `for_router`: its name must say which router it
-/// speaks for.
-fn trusted_key(toml: &DvTrustedKey, for_router: bool) -> Result<TrustedKey, String> {
+/// The key `toml` lists. Its name must say which router it speaks for.
+fn trusted_key(toml: &DvTrustedKey) -> Result<TrustedKey, String> {
     let name = parse_name(&toml.name).map_err(|e| e.to_string())?;
-    if for_router && router_of_key(&name).is_none() {
+    if router_of_key(&name).is_none() {
         return Err(
             "its name does not say for which router it speaks: a router's DV key is named \
              <router>/32=DV/KEY/<key-id>"
@@ -434,10 +498,77 @@ mod tests {
         let (_, _, b) = router(dir.path(), "b");
         let (_, _, c) = router(dir.path(), "c");
         let mut toml = listed(dir.path(), "b", &b);
-        assert_eq!(trusted_key(&toml, true).unwrap().public_key, b.public_key);
+        assert_eq!(trusted_key(&toml).unwrap().public_key, b.public_key);
         toml.name = c.key_name().to_string();
-        let why = trusted_key(&toml, true).unwrap_err();
+        let why = trusted_key(&toml).unwrap_err();
         assert!(why.contains("of another key"), "{why}");
+    }
+
+    /// Under a low-order key anyone can make signatures.
+    #[test]
+    fn a_weak_key_is_refused() {
+        assert!(public_key(&[0; 32], &name("/net/b/32=DV/KEY/k")).is_err());
+    }
+
+    /// Which of the two would it be?
+    #[test]
+    fn two_keys_of_one_name_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pib, _, _) = router(dir.path(), "a");
+        let (_, _, b) = router(dir.path(), "b");
+        let bare = dir.path().join("bare");
+        std::fs::write(&bare, router(dir.path(), "c").2.public_key).unwrap();
+        let mut toml = DvTrustTomlConfig {
+            mode: Some("static".to_owned()),
+            trusted_keys: vec![listed(dir.path(), "b", &b), listed(dir.path(), "b", &b)],
+            schema_file: None,
+        };
+        let load =
+            |toml: &DvTrustTomlConfig| load_trust(toml, &name("/net"), &name("/net/a"), &pib);
+        assert!(load(&toml).is_ok(), "the same key twice");
+        toml.trusted_keys[1].public_key_file = bare.display().to_string();
+        let why = load(&toml).err().unwrap().to_string();
+        assert!(why.contains("listed twice"), "{why}");
+    }
+
+    /// A schema that ties the key to no router lets b pass for c.
+    #[test]
+    fn a_schema_that_lets_one_router_sign_for_another_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pib, _, _) = router(dir.path(), "a");
+        let schema = dir.path().join("schema.tlv");
+        let loose = SCHEMA.replace("<router>", "_");
+        let binary = ndn_security::compile_lvs_to_binary(&loose).unwrap();
+        std::fs::write(&schema, binary).unwrap();
+        let (_, _, b) = router(dir.path(), "b");
+        let toml = DvTrustTomlConfig {
+            mode: Some("lvs".to_owned()),
+            trusted_keys: vec![listed(dir.path(), "b", &b)],
+            schema_file: Some(schema.display().to_string()),
+        };
+        let why = load_trust(&toml, &name("/net"), &name("/net/a"), &pib);
+        let why = why.err().expect("refused").to_string();
+        assert!(why.contains(&b.name.to_string()), "{why}");
+        assert!(why.contains("/localhop/net/a/"), "{why}");
+    }
+
+    /// DV serves what a neighbour verifies its own key by, and no other
+    /// identity's certificates.
+    #[test]
+    fn dv_serves_its_own_chain_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _, own) = router(dir.path(), "a");
+        let pib = FilePib::open(&path, crate::keeper::process()).unwrap();
+        let other = new_key_name(&name("/home/alice")).unwrap();
+        let public = spki::wrap_ed25519(&pib.generate_ed25519(&other).unwrap().public_key_bytes());
+        let mgr = SecurityManager::new();
+        mgr.install_signer(ndn_security::Ed25519Signer::from_seed(
+            &[3; 32],
+            other.clone(),
+        ));
+        let cert = mgr.issue_self_signed(&other, public, 3_600_000).unwrap();
+        pib.store_cert(&other, &cert).unwrap();
+        assert_eq!(own_chain(&pib, &own.key_name()), [own.data_wire().unwrap()]);
     }
 
     /// The reference's rules bind the key's router to the Data's.
