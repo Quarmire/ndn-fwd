@@ -3336,6 +3336,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "console-subscriber",
  "dashmap 6.2.1",
@@ -3880,7 +3881,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "dashmap 6.2.1",
- "futures",
  "ndn-app",
  "ndn-discovery",
  "ndn-engine",

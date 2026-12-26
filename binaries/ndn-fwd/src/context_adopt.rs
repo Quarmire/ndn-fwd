@@ -62,9 +62,6 @@ pub(crate) struct TrustAdminParts {
     /// Serves this node's certificates by name; a certificate enrolled at
     /// runtime is added to it. `None` only in tests.
     pub(crate) own_certs: Option<Arc<OwnCertificates>>,
-    /// DV routing keeps the key the node started with (`static`/`lvs`
-    /// trust), so an enrollment says so.
-    pub(crate) dv_keeps_startup_key: bool,
     /// `[security] identity` from the config.
     pub(crate) configured_identity: Option<String>,
     /// This node's CAs (`[ca]` / `[[ca]]`), one per namespace it runs one
@@ -178,12 +175,6 @@ pub(crate) fn render_detail(detail: &Detail) -> String {
             get("configured"),
             get("identity")
         ),
-        detail_code::NEXT_START_ROUTING_KEY => format!(
-            "DV routing: it keeps signing with the key this node started with (DV \
-             `static`/`lvs` trust); it signs with {} after a restart, so add that key to every \
-             DV neighbour's [routing.dv.trust] trusted_keys before restarting",
-            get("key")
-        ),
         _ => namespace_words().render_detail(detail),
     }
 }
@@ -212,7 +203,6 @@ impl TrustAdmin {
             publisher,
             signing,
             own_certs,
-            dv_keeps_startup_key,
             configured_identity,
             cas,
             context_sync,
@@ -232,7 +222,6 @@ impl TrustAdmin {
             vault: Arc::new(PibVault {
                 pib_root: pib_root.clone(),
                 signing: signing.clone(),
-                dv_keeps_startup_key,
                 configured_identity,
             }),
             pib_root,

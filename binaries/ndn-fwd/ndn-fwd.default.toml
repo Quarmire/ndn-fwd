@@ -51,7 +51,7 @@ face_socket = "/run/ndn-fwd/ndn-fwd.sock"
 # Automatically generate an identity on first startup.
 auto_init = true
 # The node identity: what this forwarder signs its own packets as
-# (management responses, discovery records, links, DV). Unset: the PIB's
+# (management responses, discovery records, links). Unset: the PIB's
 # default identity (recorded by its first `ndn-fwd enroll`, or set with
 # `ndn-fwd node-identity <identity>`), else its device identity in a trusted
 # prefix whose root it holds, else the first enrolled, else an ephemeral key.
@@ -97,21 +97,24 @@ profile   = "default"
 # name     = "/ndn/site/router2"
 # face_uri = "udp4://10.0.0.2:6363"
 #
-# Trust policy. Defaults to "insecure" — wire-compat with ndnd
-# `KeyChainUri = "insecure"`. The operator's `[security].identity`
-# provides the signer for outgoing Data.
+# Whom DV believes. There is no default: without a mode, or without what the
+# mode needs, ndn-fwd does not start. See `[routing.dv]` in the config
+# reference for the commands.
 #
-#   mode = "insecure"  → no signing, accept everything
-#   mode = "static"    → pre-shared keys for verification
-#   mode = "lvs"       → LVS schema + pre-shared keys
+#   mode = "static"    → each router by the keys listed for it. This router
+#                        signs with the key of <router>/32=DV in the PIB
+#                        ([security] pib_path).
+#   mode = "lvs"       → the same keys, each for what the LVS schema in
+#                        schema_file lets it sign.
+#   mode = "insecure"  → nothing is verified: anyone who can reach this
+#                        router can change its routes.
 #
 # [routing.dv.trust]
-# mode        = "lvs"
-# schema_file = "/etc/ndn-fwd/dv-trust.lvs"
+# mode = "static"
 #
 # [[routing.dv.trust.trusted_key]]
-# name            = "/ndn/site/router2/KEY/dv"
-# public_key_file = "/etc/ndn-fwd/keys/router2.bin"
+# name            = "/ndn/site/router2/32=DV/KEY/<key-id>"
+# public_key_file = "/etc/ndn-fwd/keys/router2.cert"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 

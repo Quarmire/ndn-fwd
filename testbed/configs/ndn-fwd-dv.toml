@@ -38,5 +38,10 @@ router_dead_secs = 30
 name     = "/ndn/r-ndnd"
 face_uri = "udp4://172.30.0.41:6363"
 
+# As configs/ndnd-dv.yml, which runs ndnd with `keychain: insecure`. Verified
+# both ways: tests/interop/dv_verified.sh.
+[routing.dv.trust]
+mode = "insecure"
+
 [logging]
 level = "info"

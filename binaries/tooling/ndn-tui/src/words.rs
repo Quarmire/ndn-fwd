@@ -972,10 +972,6 @@ fn detail_phrase(w: &W<'_>) -> Option<String> {
             w.wrap("configured", " as ", ""),
             w.or("identity", "the new one")
         ),
-        "next-start-routing-key" => format!(
-            "routing keeps its startup key until a restart; neighbours must trust {}",
-            w.or("key", "that key")
-        ),
         "next-start-not-activated" => format!(
             "{} is saved but not in use yet{}",
             w.named("identity", "the identity"),

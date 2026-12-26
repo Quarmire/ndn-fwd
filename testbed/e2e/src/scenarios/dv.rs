@@ -10,9 +10,10 @@
 //! between routers converge in seconds. Pfx Sync keeps its default 30 s
 //! period: a prefix (or its withdrawal) reaching a in seconds was relayed
 //! by b at once, not carried by b's periodic Pfx Sync.
-//! DV's own trust is its default, `insecure` (Adv/Pfx Data signed
-//! DigestSha256), so the daemons need no DV key exchange; the forwarders
-//! still validate every Data. c is the root device of /dvapp and serves
+//! DV's own trust is `insecure` (Adv/Pfx Data signed DigestSha256), so the
+//! daemons need no DV key exchange (ndn-fwd's `tests/dv_verification.rs` runs
+//! such a line with keys); the forwarders still validate every other Data.
+//! c is the root device of /dvapp and serves
 //! under `/dvapp/admin/c/app` (not its device prefix itself, under which
 //! its certificates answer a CanBePrefix fetch too); a and b adopt /dvapp
 //! from the inline anchor link, so they validate c's Data.
@@ -77,7 +78,8 @@ fn host(node: &str) -> u8 {
 fn dv_toml(node: &str, neighbours: &[&str]) -> String {
     let mut s = format!(
         "[routing.dv]\nenabled = true\nnetwork = \"{NET}\"\nrouter = \"{NET}/{node}\"\n\
-         adv_sync_secs = {ADV_SYNC_SECS}\nrouter_dead_secs = {DEAD_SECS}\n"
+         adv_sync_secs = {ADV_SYNC_SECS}\nrouter_dead_secs = {DEAD_SECS}\n\
+         \n[routing.dv.trust]\nmode = \"insecure\"\n"
     );
     for n in neighbours {
         s.push_str(&format!(

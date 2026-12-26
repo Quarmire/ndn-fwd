@@ -7,9 +7,8 @@
 //!   daemon without any persistent identity enrolls its first one. Those
 //!   subsystems share one [`ActiveSigner`] and take one snapshot of it per
 //!   packet, so a change applies from the next packet on and every packet's
-//!   KeyLocator names the key that signed it. (DV routing with
-//!   `static`/`lvs` trust takes a fixed copy of the startup key instead: its
-//!   neighbours trust only the keys they list.)
+//!   KeyLocator names the key that signed it. (Routing signs with keys of
+//!   its own: NLSR and DV as their routers.)
 //! - **The signing identities**: every identity the engine's
 //!   [`SecurityManager`] holds — one per trusted prefix the daemon is a
 //!   member of; Data is signed with the key its name chooses

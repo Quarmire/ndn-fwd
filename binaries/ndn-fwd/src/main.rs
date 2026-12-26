@@ -342,8 +342,8 @@ USAGE:
   ndn-fwd node-identity [<identity>] [--pib <dir>] [-c <config>]
                                           show the node identity — what the
                                           daemon signs its own packets as
-                                          (management, discovery, links, DV) —
-                                          and why, and the identities it signs
+                                          (management, discovery, links) — and
+                                          why, and the identities it signs
                                           Data as (one per trusted prefix); with
                                           <identity> (one of them) record it as
                                           the PIB's default identity: the node
@@ -795,8 +795,7 @@ async fn main() -> Result<()> {
     // signing identities (each trusted prefix's Data with its own key). The
     // node key changes only by an operator (`[security] identity`, `ndn-fwd
     // node-identity`), or when a daemon on its ephemeral startup key enrolls
-    // its first identity. DV `static`/`lvs` trust keeps the startup key
-    // (installs/dv.rs).
+    // its first identity.
     let active_identity = security_init.node.clone().map(|node| {
         Arc::new(active_identity::ActiveIdentity::new(
             Arc::clone(&security_init.mgr),
@@ -1201,15 +1200,9 @@ async fn main() -> Result<()> {
         nlsr_certificates = installer.certificates();
         builder = builder.install(std::sync::Arc::new(installer), &mut post_build);
     }
-    let dv_installer = installs::dv::prepare(
-        &fwd_config,
-        &mut builder,
-        active_identity
-            .as_ref()
-            .map(|identity| Arc::clone(identity.signer())),
-    )
-    .await?;
-    if let Some(installer) = dv_installer {
+    if let Some(installer) =
+        installs::dv::prepare(&fwd_config, &pib_root(&fwd_config), &mut builder).await?
+    {
         builder = builder.install(std::sync::Arc::new(installer), &mut post_build);
     }
 
@@ -1427,8 +1420,6 @@ async fn main() -> Result<()> {
             publisher: published_contexts.clone(),
             signing: active_identity.clone(),
             own_certs: Some(own_certs),
-            dv_keeps_startup_key: fwd_config.routing.dv.enabled
-                && matches!(fwd_config.routing.dv.trust.mode.as_str(), "static" | "lvs"),
             configured_identity: fwd_config.security.identity.clone(),
             cas: ca_states,
             context_sync,

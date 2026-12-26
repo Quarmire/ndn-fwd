@@ -116,9 +116,8 @@ fn set(pib: &FilePib, identity: &Name, configured: Option<&Name>) -> Result<()> 
             };
             println!(
                 "{identity} becomes the node identity at the daemon's next start{was}: restart \
-                 it to sign its management responses, discovery records, links and DV routing \
-                 as {identity}. Data under each trusted prefix keeps being signed with that \
-                 prefix's key."
+                 it to sign its management responses, discovery records and links as {identity}. \
+                 Data under each trusted prefix keeps being signed with that prefix's key."
             );
         }
     }

@@ -26,10 +26,6 @@ pub(crate) struct PibVault {
     /// The daemon's identities: the node signer and the engine's signing
     /// identities; `None` when the node runs unsigned.
     pub(crate) signing: Option<Arc<ActiveIdentity>>,
-    /// DV routing runs with `static`/`lvs` trust: it keeps the key the node
-    /// started with (see `installs::dv::prepare`), so a new node identity
-    /// says so.
-    pub(crate) dv_keeps_startup_key: bool,
     /// `[security] identity` from the config: it takes precedence over the
     /// PIB's default identity, so the first enrollment does not change the
     /// node signer.
@@ -174,7 +170,7 @@ impl KeyVault for PibVault {
     fn activate(
         &self,
         identity: &Name,
-        key: &Name,
+        _key: &Name,
         signer: Arc<dyn Signer>,
         first_identity: bool,
     ) -> Activation {
@@ -214,19 +210,6 @@ impl KeyVault for PibVault {
                 None if active.current().1 => {
                     active.replace_node(Arc::clone(&signer), NodeIdentitySource::PibDefault);
                     node_identity = true;
-                    if self.dv_keeps_startup_key {
-                        at_next_start.push(
-                            Detail::new(
-                                detail_code::NEXT_START_ROUTING_KEY,
-                                format!(
-                                    "routing keeps signing with the key this node started with; \
-                                     it signs with {key} after a restart, so have every routing \
-                                     neighbour trust that key before restarting"
-                                ),
-                            )
-                            .with("key", key),
-                        );
-                    }
                 }
                 None => {}
             }

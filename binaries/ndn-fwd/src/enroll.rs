@@ -14,9 +14,7 @@
 //! does not change — except for the daemon's first identity, enrolled while
 //! it ran on its ephemeral startup key: that one becomes the PIB's default
 //! identity and the node identity at once (unless `[security] identity`
-//! names another; the config file is never edited). DV routing in the
-//! `static`/`lvs` trust modes keeps the key it started with (neighbours list
-//! it in their `trusted_keys`) until the next start. Requests for an
+//! names another; the config file is never edited). Requests for an
 //! admin's approval are recorded under `<pib>/requests/`.
 
 use std::sync::Arc;
@@ -220,7 +218,6 @@ pub(crate) mod tests {
                 ndn_cert::NodeIdentitySource::Ephemeral,
             ))),
             own_certs: None,
-            dv_keeps_startup_key: false,
             configured_identity: None,
             cas: Vec::new(),
             context_sync: None,
@@ -957,7 +954,6 @@ pub(crate) mod tests {
             publisher: None,
             signing: Some(Arc::clone(&identity)),
             own_certs: None,
-            dv_keeps_startup_key: false,
             configured_identity: None,
             cas: Vec::new(),
             context_sync: None,

@@ -468,7 +468,6 @@ mod tests {
             publisher: None,
             signing: None,
             own_certs: None,
-            dv_keeps_startup_key: false,
             configured_identity: None,
             cas,
             context_sync: None,
