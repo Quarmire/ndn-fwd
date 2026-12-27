@@ -1,0 +1,9 @@
+# The context is the directory above the repos: send only those the build copies.
+*
+!ndn-rs
+!ndn-ext
+!ndn-radio
+!ndn-radio-drivers
+!ndn-fwd
+**/.git
+**/target

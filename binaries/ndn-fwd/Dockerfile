@@ -4,7 +4,8 @@
 # path deps, so the build needs all of them laid out as siblings. The publish
 # workflow checks them out next to each other and builds with that parent
 # directory as the context; this Dockerfile reproduces the dev-workspace layout
-# under /workspace so the path deps resolve.
+# under /workspace so the path deps resolve. Dockerfile.dockerignore keeps the
+# rest of that directory, and the repos' target/ and .git, out of the context.
 #
 # Build (from a directory containing ndn-fwd/, ndn-rs/, ndn-ext/, ndn-radio/,
 # ndn-radio-drivers/ as siblings):
@@ -29,15 +30,13 @@
 # becomes a concern.
 
 # ── Stage 1: builder ──────────────────────────────────────────────────────────
-FROM rust:slim AS builder
+# The toolchain ../../rust-toolchain.toml pins (another version here only makes
+# rustup download that one), on the runtime stage's Debian release: a binary
+# built against a newer glibc would not start there.
+FROM docker.io/library/rust:1.96.0-slim-trixie AS builder
 
 ARG BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS}
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config \
-    libdbus-1-dev \
-    && rm -rf /var/lib/apt/lists/*
 
 # Reproduce the dev-workspace sibling layout: ndn-fwd's Cargo.toml path deps point
 # at ../ndn-rs, ../ndn-ext, ../ndn-radio, and ../ndn-radio-drivers, so all must
@@ -53,17 +52,11 @@ WORKDIR /workspace/ndn-fwd
 RUN cargo build --release -p ndn-fwd -p ndn-tools --bin ndn-fwd --bin ndn-sec -j "${CARGO_BUILD_JOBS}"
 
 # ── Stage 2: runtime image ────────────────────────────────────────────────────
-FROM debian:trixie-slim
+FROM docker.io/library/debian:trixie-slim
 
-# `libdbus-1-3` is required at runtime because workspace feature unification
-# (resolver 2 with `--bin ndn-fwd`) can still propagate `ndn-face-native/bluetooth`
-# into the build graph via other workspace members, pulling `bluer` and
-# `libdbus-sys`.  Symptom without it: ndn-fwd exits at startup with
-# `error while loading shared libraries: libdbus-1.so.3`.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     netcat-openbsd \
-    libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /workspace/ndn-fwd/target/release/ndn-fwd /usr/local/bin/ndn-fwd

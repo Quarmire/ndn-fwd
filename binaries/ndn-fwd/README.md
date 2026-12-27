@@ -44,14 +44,13 @@ cargo build --release -p ndn-fwd
 #### Features
 
 The default build ships `spsc-shm`, `websocket`, `serial`, `l2`,
-`fec`, and `rate-limit`. Everything else is opt-in at compile time
-— since P1 that includes `webtransport` and `quic` (they drag
-ACME/rustls and quinn into every build otherwise), alongside
-`bluetooth`, `webrtc`, `radio`, `af-xdp`, `cclf`, `smtp`, `console`,
-`yubikey-piv`, and `partitioned-fwd`:
+`fec`, `rate-limit`, `os-keyring`, and `quic`. Everything else is
+opt-in at compile time: `webtransport`, `bluetooth`, `webrtc`,
+`radio`, `af-xdp`, `cclf`, `smtp`, `console`, `yubikey-piv`, and
+`partitioned-fwd`:
 
 ```bash
-cargo build --release -p ndn-fwd --features webtransport,quic
+cargo build --release -p ndn-fwd --features webtransport
 ```
 
 See `[features]` in [`Cargo.toml`](./Cargo.toml) for what each flag
@@ -59,13 +58,13 @@ pulls in.
 
 ### Docker
 
-`ndn-fwd` depends on ndn-rs, ndn-ext, and ndn-radio-drivers via `../`
-path deps, so the build context is the **parent** directory with those
+`ndn-fwd` depends on ndn-rs, ndn-ext, ndn-radio, and ndn-radio-drivers
+via `../` path deps, so the build context is the **parent** directory with those
 repos checked out as siblings of `ndn-fwd/` (the layout the publish
 workflow reproduces — see the [`Dockerfile`](./Dockerfile) header):
 
 ```bash
-# From the directory containing ndn-fwd/, ndn-rs/, ndn-ext/, ndn-radio-drivers/:
+# From the directory containing ndn-fwd/, ndn-rs/, ndn-ext/, ndn-radio/, ndn-radio-drivers/:
 docker build -f ndn-fwd/binaries/ndn-fwd/Dockerfile -t ndn-fwd .
 
 docker pull ghcr.io/quarmire/ndn-fwd:latest             # prebuilt
@@ -119,6 +118,42 @@ bind = "0.0.0.0:9696"
 tls_cert = "/etc/ndn-fwd/certs/fullchain.pem"
 tls_key  = "/etc/ndn-fwd/certs/privkey.pem"
 ```
+
+### Docker — DV or NLSR routing
+
+The image's default config runs neither. Enabled in your own config,
+each stops `ndn-fwd` from starting until it has keys, or is told to
+verify nothing:
+
+- **DV** (`[routing.dv]`): a `[routing.dv.trust] mode`. `static` and
+  `lvs` need this router's key, `<router>/32=DV`, in the PIB and the
+  other routers' keys in the config. `insecure` needs none and verifies
+  nothing: anyone who can reach the router can change its routes.
+- **NLSR** (`[routing.nlsr]`): an ECDSA P-256 key of the router, its
+  certificate, and the network's trust anchor in the PIB. Or
+  `permissive_validation = true`, which verifies nothing either.
+
+The PIB is `/root/.ndn/pib` in the container unless `[security]
+pib_path` says otherwise. Keep it in a volume, and fill it with the
+image's `ndn-sec`. A container has no OS keychain, so first have keys
+kept in files. For a DV router `/ndn/site/router1`:
+
+```bash
+IMAGE=ghcr.io/quarmire/ndn-fwd:latest
+docker run --rm -v ndn-fwd-pib:/root/.ndn --entrypoint ndn-fwd $IMAGE \
+  key store file --pib /root/.ndn/pib
+docker run --rm -v ndn-fwd-pib:/root/.ndn --entrypoint ndn-sec $IMAGE \
+  keygen /ndn/site/router1/32=DV
+
+docker run --rm \
+  -p 6363:6363/udp -p 6363:6363/tcp \
+  -v /etc/ndn-fwd:/etc/ndn-fwd:ro \
+  -v ndn-fwd-pib:/root/.ndn \
+  $IMAGE
+```
+
+The [config reference](https://github.com/Quarmire/ndn-rs/blob/main/docs/wiki/src/operations/config-reference.md)
+has the rest: exchanging DV keys, and certifying an NLSR router's key.
 
 ## tokio-console build profile
 
