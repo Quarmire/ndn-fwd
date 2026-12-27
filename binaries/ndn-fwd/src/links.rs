@@ -353,6 +353,13 @@ impl LinkTrust for DaemonTrust {
             .validator()
             .and_then(|v| v.cert_cache().get_by_key_digest(&fingerprint.0))
     }
+
+    fn known_certificates_of_key(&self, fingerprint: &KeyFingerprint) -> Vec<Certificate> {
+        self.engine
+            .validator()
+            .map(|v| v.cert_cache().certificates_of_key(&fingerprint.0))
+            .unwrap_or_default()
+    }
 }
 
 /// The key of each running namespace CA of `hosts` as a membership of its
