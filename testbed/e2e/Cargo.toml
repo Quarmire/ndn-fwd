@@ -21,6 +21,12 @@ path = "src/main.rs"
 name = "chan-device"
 path = "src/bin/chan_device.rs"
 
+# The `joined` scenario's devices: one process each, an embedded forwarder that validates, its links
+# and the collections of its person.
+[[bin]]
+name = "join-device"
+path = "src/bin/join_device.rs"
+
 [dependencies]
 # Deterministic mistyped / swapped recovery words: the harness picks a variant
 # whose BIP39 checksum fails, so the refusal it asserts is the checksum's.
@@ -59,10 +65,20 @@ sha2       = { workspace = true }
 # `adversary` seam of ndn-heap (a key holder that forges a frame), which only this crate enables.
 ndn-engine    = { workspace = true }
 ndn-app       = { workspace = true }
-ndn-link      = { workspace = true, features = ["engine"] }
+ndn-link      = { workspace = true, features = ["engine", "collections", "memory"] }
 ndn-face-quic = { workspace = true }
 ndn-transport = { workspace = true }
-ndn-sync      = { workspace = true }
+ndn-sync      = { workspace = true, features = ["store-fjall"] }
+# `join-device`: the policies, lists, versions and notices of a person's collections, and the codes
+# that let others in.
+ndn-join      = { workspace = true }
+ndn-notice    = { workspace = true }
+ndn-access    = { workspace = true }
+ndn-policy    = { workspace = true }
+ndn-object    = { workspace = true }
+ndn-refusal   = { workspace = true }
+ndn-signer    = { workspace = true }
+ndn-identity  = { workspace = true }
 tokio-util    = { workspace = true, features = ["rt"] }
 tracing            = { workspace = true }
 tracing-subscriber = { workspace = true }

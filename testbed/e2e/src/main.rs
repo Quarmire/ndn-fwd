@@ -58,7 +58,7 @@ SCENARIOS: lifecycle, lifecycle-push, recovery-destroyed,
            recovery-compromised, negatives, approval, quic-links,
            direct-paths, phone-links, pairing, device-ending, relays, on-demand, membership,
            multi-prefix, tui, dv, notes, shared, stolen, folder, invite,
-           self-certifying, follower, address-change, channels, key-custody
+           self-certifying, follower, address-change, channels, joined, key-custody
            (key-custody needs dbus-run-session and gnome-keyring-daemon on PATH)
 ";
 
@@ -217,6 +217,16 @@ fn binaries(args: &Args) -> Result<PathBuf, String> {
         if !ok {
             return Err("cargo build of chan-device failed".into());
         }
+        println!("ndn-e2e: building join-device (joined) …");
+        let ok = Command::new("cargo")
+            .args(["build", "-p", "ndn-e2e", "--bin", "join-device"])
+            .current_dir(&ws)
+            .status()
+            .map_err(|e| format!("cargo: {e}"))?
+            .success();
+        if !ok {
+            return Err("cargo build of join-device failed".into());
+        }
     }
     let meta = Command::new("cargo")
         .args(["metadata", "--format-version", "1", "--no-deps"])
@@ -243,6 +253,7 @@ fn outer(args: &Args) -> Result<bool, String> {
         "examples/phone_host",
         "ndn-repo",
         "chan-device",
+        "join-device",
     ] {
         if !bin_dir.join(b).is_file() {
             return Err(format!("{b} not found in {}", bin_dir.display()));

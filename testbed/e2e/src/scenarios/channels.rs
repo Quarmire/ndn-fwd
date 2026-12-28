@@ -115,10 +115,12 @@ const EMIT_GAP_MS: u64 = 25;
 
 // ── a device process ────────────────────────────────────────────────────────────────────────
 
-/// One `chan-device`: its stdin, its stdout lines, and what it printed on its own (the messages
-/// its `get` delivered, its notices, its alerts).
-struct Dev {
-    node: String,
+/// One device process (`chan-device`, or `join-device` of the `joined` scenario): its stdin, its
+/// stdout lines, and what it printed on its own (the messages its `get` delivered, its notices,
+/// its alerts).
+pub(super) struct Dev {
+    tool: &'static str,
+    pub(super) node: String,
     stdin: ChildStdin,
     lines: Receiver<String>,
     events: Vec<Value>,
@@ -134,9 +136,7 @@ struct Dev {
 }
 
 impl Dev {
-    /// Start `chan-device` for `device` on `node` (in its network namespace, with its PIB, on its
-    /// address) with `extra` arguments; ready once it says so. The node's producer: stopped
-    /// with it, its log shown when a step fails.
+    /// Start `chan-device` for `device` on `node`, with its PIB.
     fn start(
         cx: &mut Cx<'_>,
         node: &str,
@@ -144,29 +144,41 @@ impl Dev {
         port: u16,
         extra: &[String],
     ) -> StepResult<Dev> {
-        let (pib, log, ip, netns) = {
-            let n = cx.w.node(node);
-            (
-                n.pib(),
-                n.dir.join("chan-device.log"),
-                n.ip,
-                n.netns.clone(),
-            )
-        };
         let mut args = vec![
-            "--device".to_owned(),
-            device.to_owned(),
             "--pib".to_owned(),
-            pib.display().to_string(),
-            "--bind".to_owned(),
-            format!("{ip}:{port}"),
+            cx.w.node(node).pib().display().to_string(),
             "--checkpoint-ms".to_owned(),
             CHECKPOINT_MS.to_string(),
         ];
         args.extend_from_slice(extra);
-        let program = cx.w.bins.dir.join("chan-device");
+        Dev::start_tool(cx, "chan-device", node, device, port, &args)
+    }
+
+    /// Start `tool` for `device` on `node` (in its network namespace, on its address) with `extra`
+    /// arguments; ready once it says so. The node's producer: stopped with it, its log shown when
+    /// a step fails.
+    pub(super) fn start_tool(
+        cx: &mut Cx<'_>,
+        tool: &'static str,
+        node: &str,
+        device: &str,
+        port: u16,
+        extra: &[String],
+    ) -> StepResult<Dev> {
+        let (log, ip, netns) = {
+            let n = cx.w.node(node);
+            (n.dir.join(format!("{tool}.log")), n.ip, n.netns.clone())
+        };
+        let mut args = vec![
+            "--device".to_owned(),
+            device.to_owned(),
+            "--bind".to_owned(),
+            format!("{ip}:{port}"),
+        ];
+        args.extend_from_slice(extra);
+        let program = cx.w.bins.dir.join(tool);
         cx.note(&format!(
-            "$ chan-device {} &  (in {})",
+            "$ {tool} {} &  (in {})",
             args.join(" "),
             netns
                 .as_ref()
@@ -200,8 +212,8 @@ impl Dev {
             .stderr(stderr)
             .spawn()
             .map_err(|e| format!("{}: {e}", program.display()))?;
-        let stdin = child.stdin.take().ok_or("chan-device: no stdin")?;
-        let stdout = child.stdout.take().ok_or("chan-device: no stdout")?;
+        let stdin = child.stdin.take().ok_or("the device has no stdin")?;
+        let stdout = child.stdout.take().ok_or("the device has no stdout")?;
         let (tx, lines) = channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -215,11 +227,12 @@ impl Dev {
             node.to_owned(),
             Proc {
                 child,
-                label: "chan-device".into(),
+                label: tool.into(),
                 log: log.clone(),
             },
         ));
         let mut dev = Dev {
+            tool,
             node: node.to_owned(),
             stdin,
             lines,
@@ -234,9 +247,7 @@ impl Dev {
         let ready = dev.answer(cx, "start", Duration::from_secs(30))?;
         let ready = &ready["ready"];
         if ready["device"] != device {
-            return Err(format!(
-                "{node}: chan-device did not start as {device}: {ready}"
-            ));
+            return Err(format!("{node}: {tool} did not start as {device}: {ready}"));
         }
         dev.link_key = ready["link_key"].as_str().unwrap_or_default().to_owned();
         dev.writer = ready["writer"].as_str().unwrap_or_default().to_owned();
@@ -255,8 +266,9 @@ impl Dev {
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
                 return Err(format!(
-                    "{}> {what}: chan-device exited{}",
+                    "{}> {what}: {} exited{}",
                     self.node,
+                    self.tool,
                     self.tail()
                 ));
             }
@@ -294,7 +306,7 @@ impl Dev {
     }
 
     /// One verb line: its `ok` object, or its `error` object.
-    fn call_within(
+    pub(super) fn call_within(
         &mut self,
         cx: &mut Cx<'_>,
         line: &str,
@@ -306,7 +318,7 @@ impl Dev {
         }
         writeln!(self.stdin, "{line}")
             .and_then(|()| self.stdin.flush())
-            .map_err(|e| format!("{}: chan-device stdin: {e}{}", self.node, self.tail()))?;
+            .map_err(|e| format!("{}: {} stdin: {e}{}", self.node, self.tool, self.tail()))?;
         let mut answer = self.answer(cx, line, within)?;
         match (
             answer.get_mut("ok").map(Value::take),
@@ -322,13 +334,13 @@ impl Dev {
     }
 
     /// A verb that must succeed.
-    fn ok(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<Value> {
+    pub(super) fn ok(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<Value> {
         self.call_within(cx, line, Duration::from_secs(120))?
             .map_err(|e| format!("{}> {line}: {}", self.node, e["message"]))
     }
 
     /// A verb asked again while it answers an error that says retry, for up to [`CONVERGE`].
-    fn ok_when_ready(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<Value> {
+    pub(super) fn ok_when_ready(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<Value> {
         let deadline = Instant::now() + CONVERGE;
         loop {
             match self.call_within(cx, line, Duration::from_secs(120))? {
