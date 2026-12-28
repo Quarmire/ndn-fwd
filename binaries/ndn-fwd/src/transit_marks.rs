@@ -235,12 +235,17 @@ impl Inner {
                 format!(
                     "{asked} would make this node follow {given} space groups, and a link tells \
                      a relay at most {}: release a space no longer followed",
-                    ndn_face_quic::FOLLOWS_MAX
+                    ndn_security::FOLLOWED_GROUPS_MAX
                 ),
             )
             .with("namespace", asked.to_string())
             .with("followed", given)
-            .with("max", ndn_face_quic::FOLLOWS_MAX),
+            .with("max", ndn_security::FOLLOWED_GROUPS_MAX),
+            FollowedGroupsError::TooLong { .. } => TrustRefusal::new(
+                code::TRANSIT_FOLLOWS_FULL,
+                format!("{asked} can't be followed: {e}"),
+            )
+            .with("namespace", asked.to_string()),
         })
     }
 
@@ -551,7 +556,7 @@ mod tests {
         assert!(whole.reason.contains("whole group"), "{}", whole.reason);
 
         // Too many: refused whole, the set stays.
-        let max = ndn_face_quic::FOLLOWS_MAX;
+        let max = ndn_security::FOLLOWED_GROUPS_MAX;
         for i in 0..max - 1 {
             marks
                 .mark(None, name(&format!("/sa/32=sync/s{i}")), true)

@@ -651,7 +651,7 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
             "this device follows {} spaces for its apps, more than a connection can tell a relay \
              (at most {}): stop following a space before following {ns}",
             w.or("followed", "too many"),
-            w.or("max", "32")
+            w.or("max", "256")
         ),
         "transit-not-permitted" => format!(
             "{} may not have this device carry another person's name for an app: only {}{} may",
