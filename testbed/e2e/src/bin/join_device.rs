@@ -752,7 +752,7 @@ async fn start(a: &Args) -> Result<Device, Fail> {
         notices: Arc::clone(&notices),
         validator,
         keys: person_keys,
-        app: engine.app_node(cancel.child_token()),
+        app: Arc::new(engine.app_node(cancel.child_token())),
         records: disk("joins")?,
         host: Arc::clone(&host) as Arc<dyn Host>,
         device: a.device.clone(),
