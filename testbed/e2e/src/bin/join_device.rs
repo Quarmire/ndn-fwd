@@ -49,7 +49,8 @@ use ndn_namespace::PibContextStore;
 use ndn_namespace::publish::{OwnCertificates, PublishedContexts};
 use ndn_notice::{Contexts, Notices};
 use ndn_object::{
-    Draft, KIND_DATA_MIN, LocalLedger, Net, ObjectRoot, Objects, Oid, Store, key_digest,
+    Draft, KIND_DATA_MIN, LocalLedger, Net, ObjectRoot, Objects, Oid, Store, VersionName,
+    key_digest,
 };
 use ndn_packet::encode::{DataBuilder, InterestBuilder};
 use ndn_packet::{Data, Interest, Name, NameComponent};
@@ -432,9 +433,10 @@ impl Host for Service {
         &'a self,
         p: &'a PolicyId,
         want: &'a [Name],
+        by: &'a Name,
     ) -> BoxFuture<'a, Result<(), Refused>> {
         Box::pin(async move {
-            self.join_group(p).await?.want(p, want);
+            self.join_group(p).await?.want_from(p, want, by);
             Ok(())
         })
     }
@@ -853,9 +855,23 @@ impl Device {
         Ok(json!({"collection": folder_of(&p).to_string()}))
     }
 
+    /// A head of `p` that lists this person as a writer. While a version between two is on its
+    /// way, an older one that doesn't is a head too.
+    async fn writes_under(&self, p: &PolicyId) -> Result<VersionName, Refused> {
+        for h in self.policy.policy_heads(p).await? {
+            let writes = self.policy.body(&h).await?.writers.contains(&self.person);
+            if writes || self.person == p.owner {
+                return Ok(h);
+            }
+        }
+        Err(no(
+            NextStep::RetryLater,
+            "no version here lets this person write",
+        ))
+    }
+
     async fn write(&self, p: &PolicyId, text: &str) -> Result<serde_json::Value, Refused> {
-        let head = self.policy.policy_heads(p).await?.into_iter().next();
-        let head = head.ok_or_else(|| no(NextStep::RetryLater, "no version is in force here"))?;
+        let head = self.writes_under(p).await?;
         let claim = self.claim(&p.pid).await?;
         let root = self.objects.reserve_sealed_root()?;
         let value = match self.access.seal(&head, root, text.as_bytes()).await? {
