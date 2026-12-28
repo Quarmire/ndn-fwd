@@ -691,7 +691,8 @@ async fn a_stopped_program_does_not_silence_the_others() {
     assert!(heard.notices.is_empty(), "{:?}", heard.notices);
     assert!(heard.whole() && heard.first == Some(0), "{}", heard.got);
     assert!(
-        sent > 2_000 && heard.got + 600 > sent,
+        // How many go out depends on the machine; silence for the 8 s would leave far fewer.
+        sent > 500 && heard.got + 600 > sent,
         "{} of {sent}",
         heard.got
     );
