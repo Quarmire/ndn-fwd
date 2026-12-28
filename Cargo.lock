@@ -3248,6 +3248,7 @@ dependencies = [
  "ndn-refusal",
  "ndn-security",
  "ndn-signer",
+ "ndn-surface",
  "ndn-sync",
  "ndn-transport",
  "ndn-trust-envelope",
@@ -3712,6 +3713,7 @@ dependencies = [
  "ndn-refusal",
  "ndn-security",
  "ndn-signer",
+ "ndn-surface",
  "ndn-sync",
  "ndn-tlv",
  "parking_lot",
@@ -3745,12 +3747,13 @@ dependencies = [
  "ndn-engine",
  "ndn-face-local",
  "ndn-face-quic",
- "ndn-join",
  "ndn-mgmt-wire",
  "ndn-namespace",
  "ndn-packet",
  "ndn-pair-code",
+ "ndn-refusal",
  "ndn-security",
+ "ndn-surface",
  "ndn-sync",
  "ndn-tlv",
  "ndn-transport",
@@ -4285,6 +4288,22 @@ dependencies = [
  "ndn-strategy",
  "ndn-transport",
  "smallvec",
+]
+
+[[package]]
+name = "ndn-surface"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "bytes",
+ "ndn-cert",
+ "ndn-packet",
+ "ndn-pair-code",
+ "ndn-refusal",
+ "ndn-security",
+ "ndn-tlv",
+ "parking_lot",
+ "tokio",
 ]
 
 [[package]]

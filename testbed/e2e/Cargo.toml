@@ -72,6 +72,7 @@ ndn-sync      = { workspace = true, features = ["store-fjall"] }
 # `join-device`: the policies, lists, versions and notices of a person's collections, and the codes
 # that let others in.
 ndn-join      = { workspace = true }
+ndn-surface   = { workspace = true }
 ndn-notice    = { workspace = true }
 ndn-access    = { workspace = true }
 ndn-policy    = { workspace = true }

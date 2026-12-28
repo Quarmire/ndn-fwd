@@ -103,6 +103,7 @@ ndn-heap      = { path = "../ndn-rs/crates/app/ndn-heap" }
 ndn-invite    = { path = "../ndn-rs/crates/app/ndn-invite" }
 # Collections of the new data core (testbed/e2e, `joined`).
 ndn-join      = { path = "../ndn-rs/crates/app/ndn-join" }
+ndn-surface   = { path = "../ndn-rs/crates/app/ndn-surface" }
 ndn-notice    = { path = "../ndn-rs/crates/app/ndn-notice" }
 ndn-access    = { path = "../ndn-rs/crates/app/ndn-access" }
 ndn-policy    = { path = "../ndn-rs/crates/app/ndn-policy" }

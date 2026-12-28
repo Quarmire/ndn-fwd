@@ -36,10 +36,7 @@ use ndn_app::{EngineAppExt, ServeGuard};
 use ndn_cert::{CertError, ContextRefresh, LinkAdoption, client::CaExchange};
 use ndn_engine::{EngineBuilder, EngineConfig, ForwarderEngine};
 use ndn_face_quic::{KeyFingerprint, LinkEndpoint, LinkKey, LinkKeySource, LinkTransportConfig};
-use ndn_join::{
-    Adoption, Anchor, Departure, Grant, Host, Joins, NextStep, Offer, Parts, PolicyId, Refused,
-    folder_of, group_of,
-};
+use ndn_join::{Adoption, Anchor, Host, Joins, Offer, Parts};
 use ndn_link::{
     ConfiguredEndpoints, DeviceMemory, DirectOptions, EngineFaces, HostCandidates, LinkHints,
     LinkSetup, LinkTrust, Links, MemoryOptions, PeerSpec, RelayOptions, RelayService, RelaySource,
@@ -47,7 +44,7 @@ use ndn_link::{
 };
 use ndn_namespace::PibContextStore;
 use ndn_namespace::publish::{OwnCertificates, PublishedContexts};
-use ndn_notice::{Contexts, Notices};
+use ndn_notice::{Contexts, Notices, group_of};
 use ndn_object::{
     Draft, KIND_DATA_MIN, LocalLedger, Net, ObjectRoot, Objects, Oid, Store, VersionName,
     key_digest,
@@ -56,15 +53,17 @@ use ndn_packet::encode::{DataBuilder, InterestBuilder};
 use ndn_packet::{Data, Interest, Name, NameComponent};
 use ndn_pair_code::{LinkHint, introduction_prefixes};
 use ndn_policy::{
-    ContextRevocations, CutBound, MarkRevocations, Policy, PolicyBody, ValidatorTrust, Verdict,
+    ContextRevocations, CutBound, MarkRevocations, Policy, PolicyBody, PolicyId, ValidatorTrust,
+    Verdict,
 };
-use ndn_refusal::Reason;
+use ndn_refusal::{NextStep, Reason, Refused};
 use ndn_security::trust_context::TRUST_CONTEXT_KEYWORD;
 use ndn_security::{
     Certificate, EncKeys, FilePib, KeyRole, Keyring, MemorySuspectStore, SecurityManager, Signer,
     SuspectMarks, SuspectStore, TrustError, Validator,
 };
 use ndn_signer::{BoxFuture, LocalSigner, PacketSigner, StreamKey, StreamLedger};
+use ndn_surface::{Departure, Entry, Grant};
 use ndn_sync::{DataStore, store::BackendStore};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -497,13 +496,14 @@ impl Host for Service {
     }
 
     fn grant(&self, g: &Grant) {
-        self.hints.grant_collection(g);
+        self.hints.collection_entry(&Entry::Grant(g.clone()));
     }
-    fn revoke_grant(&self, key: &[u8; 32], p: &PolicyId) {
-        self.hints.revoke_collection(key, p);
+    fn revoke_grant(&self, key: &[u8; 32], folder: &Name) {
+        let (key, folder) = (*key, folder.clone());
+        self.hints.collection_entry(&Entry::Revoke { key, folder });
     }
     fn departure(&self, d: &Departure) {
-        self.hints.depart_collection(d);
+        self.hints.collection_entry(&Entry::Departure(d.clone()));
     }
 }
 
@@ -757,7 +757,7 @@ async fn start(a: &Args) -> Result<Device, Fail> {
     };
     let joins = Joins::open(parts, ndn_join::Config::default()).await;
     let joins = joins.map_err(failed("the codes and joins"))?;
-    hints.serve_joins(&joins);
+    hints.serve_collections(Arc::new(joins.surface()));
     // What it had before it stopped.
     let joined = joins.joined().into_iter().map(|j| j.joined.collection);
     for p in policy.policies().into_iter().chain(joined) {
@@ -826,7 +826,7 @@ impl Device {
     /// The collection the harness knows by its folder's name.
     fn collection(&self, folder: &str) -> Result<PolicyId, Refused> {
         let all = self.policy.policies();
-        let of = all.into_iter().find(|p| folder_of(p).to_string() == folder);
+        let of = all.into_iter().find(|p| p.prefix().to_string() == folder);
         of.ok_or_else(|| no(NextStep::RetryLater, format!("{folder} isn't here")))
     }
 
@@ -852,7 +852,7 @@ impl Device {
         let p = self.policy.create(&claim, oid, body).await?;
         self.host.join_group(&p).await?;
         self.access.create_list(&p, Vec::new()).await?;
-        Ok(json!({"collection": folder_of(&p).to_string()}))
+        Ok(json!({"collection": p.prefix().to_string()}))
     }
 
     /// A head of `p` that lists this person as a writer. While a version between two is on its
@@ -958,7 +958,7 @@ impl Device {
             "join" => {
                 let joined = self.joins.join(rest).await?;
                 Ok(json!({
-                    "collection": folder_of(&joined.collection).to_string(),
+                    "collection": joined.collection.prefix().to_string(),
                     "inviter": joined.inviter.to_string(),
                 }))
             }
