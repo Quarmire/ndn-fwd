@@ -175,16 +175,23 @@ pub(crate) fn read_cut_file(path: &str, command: &str) -> Result<CutFile> {
     })
 }
 
+/// When the owner says it was lost (`--lost <when>`), if they do.
+pub(crate) fn given_loss_time(args: &[String], command: &str) -> Result<Option<u64>> {
+    flag(args, &["--lost"])
+        .map(|when| parse_when(when, now_ms()))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!("{command} refused: --lost {e}. Nothing was signed"))
+}
+
 /// When the owner lost `what` (a key, or the old root device): `--lost
 /// <when>`, else asked on the terminal ([`LOSS_QUESTION`]). Without either,
 /// refused: a cut must be checked against it.
 pub(crate) fn loss_time(args: &[String], what: &str, command: &str) -> Result<u64> {
     use std::io::IsTerminal as _;
-    let now = now_ms();
-    if let Some(when) = flag(args, &["--lost"]) {
-        return parse_when(when, now)
-            .map_err(|e| anyhow::anyhow!("{command} refused: --lost {e}. Nothing was signed"));
+    if let Some(at) = given_loss_time(args, command)? {
+        return Ok(at);
     }
+    let now = now_ms();
     if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
         anyhow::bail!(
             "{command} refused: a cut is checked against when {what} was lost, and there is no \
@@ -349,7 +356,7 @@ pub(crate) fn cut_text(cut: &RevocationCut) -> String {
     }
 }
 
-/// `ndn-fwd revoke <device | key | certificate> [--cut <file> [--lost <when>]]`.
+/// `ndn-fwd revoke <device | key | certificate> [--cut <file>] [--lost <when>]`.
 pub(crate) async fn run(args: &[String]) -> Result<()> {
     let target = *positionals(args).first().context(
         "revoke requires a device identity (/<ns>/<role>/<device>), a key name \
@@ -362,7 +369,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         .map(|path| given_cut(args, path, "revoke"))
         .transpose()?;
     let pib_dir = pib_dir(args)?;
-    let planned = root::revoke::plan(
+    let mut planned = root::revoke::plan(
         &pib_dir,
         crate::keeper::process(),
         &name,
@@ -370,6 +377,9 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         cut,
     )
     .map_err(plan_refused)?;
+    if planned.lost.is_none() {
+        planned.lost = given_loss_time(args, "revoke")?;
+    }
     let held = planned.root.context.version();
     if planned.adding.is_empty() {
         println!("# ndn-fwd revoke");

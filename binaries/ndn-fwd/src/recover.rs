@@ -89,7 +89,9 @@ use ndn_security::{Certificate, RevocationCut};
 use crate::context_adopt::namespace_words;
 use crate::onboard::{flag, flag_values, pib_dir, positionals};
 use crate::recovery_kit::kit_spec;
-use crate::revoke::{cut_refused, cut_text, loss_time, print_left_out, read_cut_file};
+use crate::revoke::{
+    cut_refused, cut_text, given_loss_time, loss_time, print_left_out, read_cut_file,
+};
 use crate::root_host::{
     Secrets, daemon, handed_text, namespace_arg, print_enc, print_keys_to_end, render,
 };
@@ -416,6 +418,10 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             device,
             old_root,
             kept_kits,
+            lost: match cuts.first() {
+                Some(given) => Some(given.lost),
+                None => given_loss_time(args, "recover")?,
+            },
             cuts,
             from,
             from_held,

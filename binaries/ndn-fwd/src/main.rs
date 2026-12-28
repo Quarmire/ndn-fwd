@@ -254,7 +254,7 @@ USAGE:
                                           when the code matches the one the
                                           new device shows
   ndn-fwd revoke <device-identity | key-name | cert-name> [--pib <dir>]
-                [--cut <file> [--lost <when>]] [--namespace <prefix>]
+                [--cut <file>] [--lost <when>] [--namespace <prefix>]
                 [-c <config>] [--passphrase-file <path> | --pin-file <path>]
                                           on the root device: sign, here, a new
                                           version of the namespace's trust
@@ -274,7 +274,10 @@ USAGE:
                                           everything else the key signed is
                                           refused; without it every packet is
                                           refused and the CA stops serving the
-                                          certificates. With --cut it asks
+                                          certificates. --lost says when the
+                                          device was lost (else the time of
+                                          this command is signed). With --cut
+                                          it asks
                                           \"When did you lose it?\" (--lost
                                           <when> without a terminal: RFC 3339,
                                           `2h ago` or `now`) and refuses a cut
@@ -508,7 +511,8 @@ USAGE:
                                           not kept), signed beside it; it must
                                           be bounded at or before the time the
                                           old root device was lost (asked, or
-                                          --lost <when>). Every cut held is
+                                          --lost <when>, which counts without
+                                          --cut too). Every cut held is
                                           carried except orphan cuts and cuts
                                           outside their key's log (listed as
                                           dropped_cut). Then the cuts are shown

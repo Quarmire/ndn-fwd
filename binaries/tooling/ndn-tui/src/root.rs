@@ -493,6 +493,7 @@ pub async fn run(
                     },
                     kept_kits: Vec::new(),
                     cuts: Vec::new(),
+                    lost: None,
                     // The device's routes, and a file kit's own Endpoints.
                     from: match from_held || kit_copy.is_some() {
                         true => recover::RecoverFrom::NetworkElseKit {
