@@ -31,7 +31,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
-use ndn_access::{Access, KeyAnswer, LocalOpener, Opened, PersonKeys, Sealed, ValidatorPersonKeys};
+use ndn_access::{
+    Access, HeldPersonKeys, KeyAnswer, LocalOpener, Opened, PersonKeys, Sealed, ValidatorPersonKeys,
+};
 use ndn_app::{EngineAppExt, ServeGuard};
 use ndn_cert::{CertError, ContextRefresh, LinkAdoption, client::CaExchange};
 use ndn_engine::{EngineBuilder, EngineConfig, ForwarderEngine};
@@ -686,21 +688,22 @@ async fn start(a: &Args) -> Result<Device, Fail> {
         Arc::clone(&objects),
         clock,
     ));
-    let opener = LocalOpener::new(
-        Arc::clone(&policy),
-        Arc::clone(&objects),
+    let held = HeldPersonKeys::new(
         Arc::new(EncKeys::open(Arc::new(pib.clone()))),
-        Arc::clone(&validator),
+        Arc::clone(&keyring),
+        person.clone(),
         signing_key,
     );
+    let opener = LocalOpener::new(Arc::clone(&policy), Arc::clone(&objects), Arc::new(held));
     let access = Access::open(
         Arc::clone(&policy),
         Arc::clone(&objects),
         Arc::clone(&packets),
         Arc::clone(&person_keys),
         Arc::new(opener),
+        *b"join-device list",
     );
-    let access = Arc::new(access.map_err(failed("the lists"))?);
+    let access = Arc::new(access);
 
     let net = || Net::new(engine.app_node(cancel.child_token()), ASK_FOR);
     let persons = Arc::new_cyclic(|me| Persons {
