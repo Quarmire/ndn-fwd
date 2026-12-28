@@ -3137,6 +3137,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndn-channel"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "arc-swap",
+ "blake3",
+ "bytes",
+ "chacha20poly1305",
+ "foldhash 0.1.5",
+ "futures",
+ "getrandom 0.2.17",
+ "hkdf 0.13.0",
+ "ndn-access",
+ "ndn-app",
+ "ndn-notice",
+ "ndn-object",
+ "ndn-packet",
+ "ndn-policy",
+ "ndn-refusal",
+ "ndn-security",
+ "ndn-signer",
+ "ndn-tlv",
+ "ndn-transport",
+ "parking_lot",
+ "ring",
+ "rustix",
+ "sha2 0.11.0",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
 name = "ndn-coding"
 version = "0.1.0"
 dependencies = [
@@ -3495,6 +3531,7 @@ dependencies = [
  "ndn-acme",
  "ndn-app",
  "ndn-cert",
+ "ndn-channel",
  "ndn-coding",
  "ndn-config",
  "ndn-discovery",
@@ -3517,15 +3554,19 @@ dependencies = [
  "ndn-mgmt",
  "ndn-mgmt-wire",
  "ndn-namespace",
+ "ndn-object",
  "ndn-observability",
  "ndn-packet",
  "ndn-pair-code",
  "ndn-phy-wifi",
+ "ndn-policy",
  "ndn-radio-cognition",
  "ndn-ratelimit",
+ "ndn-refusal",
  "ndn-routing",
  "ndn-rtc-signaling-relay",
  "ndn-security",
+ "ndn-signer",
  "ndn-store",
  "ndn-strategy",
  "ndn-strategy-cclf",
@@ -3687,11 +3728,14 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "ndn-engine",
  "ndn-face-shm",
  "ndn-ipc",
+ "ndn-mgmt",
  "ndn-transport",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]

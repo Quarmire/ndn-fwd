@@ -42,7 +42,7 @@ os-keyring  = ["dep:ndn-keychain"]
 # Per-worker partitioned forwarding data plane (selected via `[engine]
 # data_plane = "partitioned"`). Without it, that config falls back to shared.
 partitioned-fwd = ["ndn-engine/partitioned-fwd"]
-spsc-shm    = ["dep:ndn-face-shm"]
+spsc-shm    = ["dep:ndn-face-shm", "dep:ndn-ipc-shm"]
 websocket   = ["dep:ndn-face-websocket", "dep:tokio-tungstenite"]
 serial      = ["dep:ndn-face-serial"]
 # The named-radio **medium face**: one NDN face over N radio *capabilities* (RX
@@ -107,6 +107,7 @@ ndn-phy-wifi = { workspace = true, optional = true }
 ndn-radio-cognition   = { workspace = true, optional = true }
 ndn-face-websocket = { workspace = true, optional = true }
 ndn-face-shm    = { workspace = true, optional = true }
+ndn-ipc-shm     = { workspace = true, optional = true, features = ["forwarder"] }
 ndn-face-bluetooth = { workspace = true, optional = true }
 ndn-face-afxdp  = { workspace = true, optional = true }
 ndn-face-webtransport = { workspace = true, optional = true }
@@ -168,6 +169,12 @@ bytes         = { workspace = true }
 # Two heap nodes on one daemon over the shared-memory data plane (tests/shm_channels.rs).
 ndn-heap      = { workspace = true }
 ndn-ipc-shm   = { workspace = true }
+# Live data between programs on one daemon (tests/shm_live.rs).
+ndn-channel   = { workspace = true }
+ndn-object    = { workspace = true }
+ndn-policy    = { workspace = true }
+ndn-refusal   = { workspace = true }
+ndn-signer    = { workspace = true }
 # ws_e2e example: Sink/Stream ext for the WebSocket client round-trip.
 futures       = { workspace = true }
 
