@@ -575,24 +575,7 @@ async fn ndn_packets_flow_while_the_channel_stream_is_stalled() {
         }
     })
     .await;
-    // Fill every buffer between the two nodes: nothing reads `items`, the emitter ends up
-    // waiting.
-    let heap = p.heap.clone();
-    let stalled = tokio::spawn(async move {
-        for i in 0..50_000u64 {
-            heap.emit(&n("/fill"), payload(i, 1_000), EmitOptions::reliable())
-                .await
-                .expect("the owner may emit");
-        }
-    });
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(
-        !stalled.is_finished(),
-        "the emitter is held by back pressure"
-    );
-
-    // An NDN exchange over the same two connections, whose channel lanes are full: the
-    // receiver's application serves a name, the sender's fetches it, again and again.
+    // The receiver's application serves a name over the same connection.
     let prefix = n("/meanwhile");
     p.receiver
         .demux
@@ -606,8 +589,26 @@ async fn ndn_packets_flow_while_the_channel_stream_is_stalled() {
             let name = interest.name.as_ref().clone();
             let _ = reply.respond(name, Bytes::from_static(b"served")).await;
         });
+    // Fill every buffer between the two nodes: nothing reads `items`, and the daemon holds the
+    // stream for it.
+    let heap = p.heap.clone();
+    let stalled = tokio::spawn(async move {
+        for i in 0..50_000u64 {
+            heap.emit(&n("/fill"), payload(i, 1_000), EmitOptions::reliable())
+                .await
+                .expect("the owner may emit");
+        }
+    });
+    within(30, "the daemon holding the stream", async {
+        while counter(&p.d.side().await, "stream_held") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+
+    // The sender's fetches it, again and again, while the channel lanes are full.
     let mut consumer = Consumer::new(Arc::clone(&p.sender.demux) as Arc<dyn Connection>);
-    for i in 0..20 {
+    for i in 0..10 {
         let started = Instant::now();
         let data = within(
             10,
@@ -623,9 +624,11 @@ async fn ndn_packets_flow_while_the_channel_stream_is_stalled() {
             started.elapsed()
         );
     }
-    let still = !stalled.is_finished();
+    // All that was while the daemon waited: it gives a program up after 2 s (channel.md §14.4).
+    let side = p.d.side().await;
+    assert_eq!(counter(&side, "stream_demoted"), 0, "{side}");
+    assert!(!stalled.is_finished(), "the emitter is held");
     stalled.abort();
-    assert!(still, "the emitter stayed held all the while");
     p.sender.node.shutdown();
     p.receiver.node.shutdown();
 }
