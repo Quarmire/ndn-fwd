@@ -917,12 +917,18 @@ fn detail_phrase(w: &W<'_>) -> Option<String> {
             "the first version of {ns} taken from an introduction is the one its own devices serve"
         ),
         "context-updated" => format!(
-            "took {}{}{}{}{}",
+            "took {}{}{}{}{}{}",
             w.version_or("version", "a newer version"),
             w.wrap("signer", " (signed by ", ")"),
             w.wrap("walked", " through versions ", ""),
             kept(w),
-            ca_tail(w)
+            ca_tail(w),
+            w.wrap(
+                "refused_version",
+                ". Somebody still signs for this trusted prefix with a key that was replaced or \
+                 never was its own: version ",
+                " was refused, and nothing of it was taken"
+            )
         ),
         "update-adopted" => format!(
             "took {}, made on this device{}{}{}{}",
@@ -3211,6 +3217,25 @@ mod tests {
         assert_eq!(refusal(&newer), "the neutral sentence");
         let detail_newer = Detail::new("some-newer-detail", "the neutral text");
         assert_eq!(detail(&detail_newer), "the neutral text");
+    }
+
+    /// A version refused on the way to the newest is told, in what it means.
+    #[test]
+    fn a_refused_version_is_told() {
+        let took = Detail::new("context-updated", "neutral")
+            .with("version", 9)
+            .with("stored", "/c");
+        assert!(!detail(&took).contains("Somebody"), "{}", detail(&took));
+        let text = detail(
+            &took
+                .with("refused_version", 7)
+                .with("refused_reason", "WHY"),
+        );
+        assert!(
+            text.contains("a key that was replaced")
+                && text.contains("version 7 was refused, and nothing of it was taken"),
+            "{text}"
+        );
     }
 
     /// A pairing code makes a member, a guest or an always-on helper (node);
