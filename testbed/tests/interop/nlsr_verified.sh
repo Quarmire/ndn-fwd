@@ -15,8 +15,7 @@
 #             (This is what shows that it verifies in the first case.)
 #
 # Usage: nlsr_verified.sh [verified|refused]...   (default: both)
-#   BIN=<dir>   where ndn-fwd and ndn-sec are (default: the workspace's
-#               target-shared/debug, else target/debug)
+#   BIN=<dir>   where ndn-fwd and ndn-sec are (default: debug/ of cargo's target folder)
 #   LOGS=<dir>  keep each container's log there
 #
 # Exit codes: 0 pass / 1 fail / 2 skip (no container engine or no binaries)
@@ -27,8 +26,8 @@ CONFIGS="$TESTBED/configs"
 ENGINE="$(command -v podman || command -v docker || true)"
 [ -n "$ENGINE" ] || { echo "SKIP: neither podman nor docker" >&2; exit 2; }
 if [ -z "${BIN:-}" ]; then
-    BIN="$TESTBED/../../target-shared/debug"
-    [ -x "$BIN/ndn-fwd" ] || BIN="$TESTBED/../target/debug"
+    BIN="$(cd "$TESTBED/.." && cargo metadata --no-deps --format-version 1 |
+        sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug"
 fi
 BIN="$(cd "$BIN" 2>/dev/null && pwd)" || true
 [ -x "$BIN/ndn-fwd" ] && [ -x "$BIN/ndn-sec" ] || {
