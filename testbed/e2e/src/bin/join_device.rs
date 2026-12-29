@@ -44,8 +44,8 @@ use ndn_link::{
     LinkSetup, LinkTrust, Links, MemoryOptions, PeerSpec, RelayOptions, RelayService, RelaySource,
     RelayUse,
 };
-use ndn_namespace::PibContextStore;
 use ndn_namespace::publish::{OwnCertificates, PublishedContexts};
+use ndn_namespace::{ContextStore as _, PibContextStore};
 use ndn_notice::{Contexts, Notices, group_of};
 use ndn_object::{
     Draft, KIND_DATA_MIN, LocalLedger, Net, ObjectRoot, Objects, Oid, Store, VersionName,
@@ -296,8 +296,14 @@ impl Persons {
         locked(&self.wanted).retain(|(p, _)| *p != person);
     }
 
-    /// The version of `person`'s context the network has now, which is held from now on.
+    /// The version of `person`'s context the network has now, which is held from now on. Whoever
+    /// has the root's key makes the versions, so the one held there is the newest.
     async fn refresh(&self, person: &Name) -> Result<u64, String> {
+        if let Some(held) = self.keyring.held(person)
+            && PibContextStore::new(&self.pib).holds_root_key(&held)
+        {
+            return Ok(held.version());
+        }
         let (engine, own) = (&self.engine, Some(self.published.face()));
         let got = ndn_identity::refresh_context_via_engine(engine, &self.keyring, person, own);
         match got.await.map_err(|e| e.to_string())? {
