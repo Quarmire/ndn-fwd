@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures::StreamExt;
-use ndn_app::IpcConnection;
+use ndn_app::{Connection, Consumer, DemuxConnection, IpcConnection};
 use ndn_channel::{
     Channels, Core, CoreFuture, Epoch, Found, Got, Items, Live, Mode, Notice, Parties, Select,
     Standing,
@@ -233,11 +233,21 @@ fn now_ms() -> u64 {
     since.unwrap().as_millis() as u64
 }
 
-/// The channels of `device` over a shared-memory connection of its own.
-async fn channels(socket: &str, device: &str) -> Arc<Channels> {
+/// A shared-memory connection.
+async fn connection(socket: &str) -> Arc<dyn Connection> {
     let client = ForwarderClient::connect_unix_only(socket).await.unwrap();
     let client = client.require_shm().await.expect("shared memory");
     assert!(client.is_shm());
+    Arc::new(IpcConnection::new(client))
+}
+
+/// The channels of `device` over a shared-memory connection of its own.
+async fn channels(socket: &str, device: &str) -> Arc<Channels> {
+    channels_over(connection(socket).await, device).await
+}
+
+/// The channels of `device` over `conn`.
+async fn channels_over(conn: Arc<dyn Connection>, device: &str) -> Arc<Channels> {
     let device = n(device);
     let key = device.clone().append("KEY").append("1");
     let signer = Ed25519Signer::from_seed(&[7; 32], key.clone());
@@ -246,7 +256,6 @@ async fn channels(socket: &str, device: &str) -> Arc<Channels> {
         me: who(&key),
         ticks: watch::Sender::new(0),
     });
-    let conn = Arc::new(IpcConnection::new(client));
     Channels::open(core, signer, conn, device, now_ms)
         .await
         .expect("the connection carries channel frames")
@@ -630,6 +639,116 @@ async fn a_flood_of_the_latest_ends_at_the_newest() {
         "{missing} paths are not at their newest and {counted} losses are counted:\n{side}"
     );
     assert!(!newest.is_empty());
+}
+
+/// `pl2`: packets go on between two programs while a stream between them stands still, over the
+/// same two connections.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn packets_go_on_while_a_stream_stands_still() {
+    let d = Daemon::start().await;
+    let sender = DemuxConnection::new(connection(&d.socket()).await);
+    let reader = DemuxConnection::new(connection(&d.socket()).await);
+    let bob = channels_over(sender.clone(), SENDER).await;
+    let carol = channels_over(reader.clone(), "/carol/tablet").await;
+    let live = collection(&bob, 0);
+    let mut items = everything(&collection(&carol, 0)).await;
+    heard(&live, &mut items, Mode::Reliable).await;
+
+    let prefix = n("/meanwhile");
+    reader.register_prefix(&prefix).await.unwrap();
+    let _serving = reader.serve_scoped(prefix.clone(), |interest, reply| async move {
+        let name = interest.name.as_ref().clone();
+        let _ = reply.respond(name, Bytes::from_static(b"served")).await;
+    });
+
+    // Nobody reads `items` any more: every buffer on the way fills, and the daemon holds the stream.
+    let fills = tokio::spawn(async move {
+        for seq in 0.. {
+            let bytes = message(seq, 1_024);
+            live.emit(&n("/a"), bytes, Mode::Reliable).await.unwrap();
+        }
+    });
+    within(30, "the daemon holds the stream", async {
+        while counter(&d.side().await, "stream_held") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+
+    // The daemon gives the reader up after 2 s of it. On a busy machine fewer exchanges fit in
+    // that, and one must.
+    let mut consumer = Consumer::new(sender);
+    let mut held = 0;
+    for i in 0..10 {
+        let name = prefix.clone().append(format!("{i}"));
+        let asked = Instant::now();
+        let data = within(10, "a packet beside the stream", consumer.fetch(name)).await;
+        assert_eq!(&data.unwrap().content().unwrap()[..], b"served");
+        assert!(asked.elapsed() < Duration::from_secs(1), "it waited");
+        if counter(&d.side().await, "stream_demoted") > 0 {
+            break;
+        }
+        held += 1;
+    }
+    assert!(held > 0, "no exchange ended while the stream stood still");
+    fills.abort();
+}
+
+/// `pl2`: `Latest` as fast as it goes, for longer than a sender may be silent: the route to the
+/// reader stays, and the reader keeps hearing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flood_keeps_its_route() {
+    const FOR: Duration = Duration::from_secs(5);
+    /// A reader that waits for what lets it prove a message waits less than this.
+    const SILENCE: Duration = Duration::from_secs(2);
+    let d = Daemon::start().await;
+    let (bob, carol) = (
+        channels(&d.socket(), SENDER).await,
+        channels(&d.socket(), "/carol/tablet").await,
+    );
+    let live = collection(&bob, 0);
+    let mut items = everything(&collection(&carol, 0)).await;
+    heard(&live, &mut items, Mode::Latest).await;
+    let routes = counter(&d.side().await, "routes");
+    assert!(routes > 0);
+
+    let (over, done) = watch::channel(false);
+    let hears = tokio::spawn(async move {
+        let (mut got, mut at, mut silence) = (0u64, Instant::now(), Duration::ZERO);
+        while !*done.borrow() {
+            let next = tokio::time::timeout(Duration::from_millis(100), items.next()).await;
+            silence = silence.max(at.elapsed());
+            match next {
+                Ok(Some(Ok(_))) => (got, at) = (got + 1, Instant::now()),
+                // What a flood loses is told.
+                Ok(Some(Err(Notice::Lagged { .. } | Notice::Retracted { .. }))) | Err(_) => {}
+                Ok(other) => panic!("the reader is told {other:?}"),
+            }
+        }
+        (got, silence)
+    });
+    let paths: Vec<Name> = (0..64).map(|i| n(&format!("/k/{i}"))).collect();
+    let began = Instant::now();
+    let mut look = Duration::from_millis(500);
+    for round in 0.. {
+        for path in &paths {
+            let bytes = message(round, 64);
+            live.emit(path, bytes, Mode::Latest).await.unwrap();
+        }
+        tokio::task::yield_now().await;
+        if began.elapsed() >= look {
+            look += Duration::from_millis(500);
+            let side = d.side().await;
+            assert_eq!(counter(&side, "routes"), routes, "{side}");
+        }
+        if began.elapsed() >= FOR {
+            break;
+        }
+    }
+    over.send(true).unwrap();
+    let (got, silence) = hears.await.unwrap();
+    println!("{got} messages, the longest silence {silence:?}");
+    assert!(silence < SILENCE, "nothing for {silence:?}, {got} in all");
 }
 
 /// `pl3`: a program that is stopped holds up the others for less than the 3 s after which they give
