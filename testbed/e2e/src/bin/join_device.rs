@@ -298,7 +298,8 @@ impl Persons {
 
     /// The version of `person`'s context the network has now, which is held from now on.
     async fn refresh(&self, person: &Name) -> Result<u64, String> {
-        let got = ndn_identity::refresh_context_via_engine(&self.engine, &self.keyring, person);
+        let (engine, own) = (&self.engine, Some(self.published.face()));
+        let got = ndn_identity::refresh_context_via_engine(engine, &self.keyring, person, own);
         match got.await.map_err(|e| e.to_string())? {
             ContextRefresh::Current { version } => Ok(version),
             ContextRefresh::UpstreamOlder { offered, .. } => Ok(offered),
