@@ -947,9 +947,14 @@ pub fn render_face_list_into(out: &mut String, faces: &[ndn_config::FaceStatus])
         if !flag_labels.is_empty() {
             writeln!(out, "  flags:  {}", flag_labels.join(" ")).unwrap();
         }
+        // Sent to us faster than it was forwarded.
+        let lost = match f.n_in_drops {
+            Some(n) if n > 0 => format!("  lost={n}"),
+            _ => String::new(),
+        };
         writeln!(
             out,
-            "  in:  interests={}  data={}  nacks={}  bytes={}",
+            "  in:  interests={}  data={}  nacks={}  bytes={}{lost}",
             f.n_in_interests,
             f.n_in_data,
             f.n_in_nacks,
@@ -1695,6 +1700,7 @@ mod ctl_tests {
             n_lp_acks_sent: Some(12500),
             n_reasm_fragments_rejected: Some(4),
             n_reasm_groups_evicted: Some(1),
+            n_in_drops: Some(8),
         };
         let mut out = String::new();
         render_face_list_into(&mut out, &[fs]);
@@ -1736,6 +1742,7 @@ mod ctl_tests {
         assert!(out.contains("evicted=7"), "{out}");
         assert!(out.contains("rejected=4"), "{out}");
         assert!(out.contains("evicted-groups=1"), "{out}");
+        assert!(out.contains("nacks=12  bytes=4.0 MiB  lost=8"), "{out}");
     }
 
     fn make(uri: &str, local_uri: &str) -> ndn_config::FaceStatus {

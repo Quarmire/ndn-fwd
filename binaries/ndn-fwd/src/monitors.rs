@@ -167,14 +167,15 @@ pub fn uptime_probe(started: Instant) -> Probe {
 }
 
 /// Forwarding-liveness (soak) probe: samples the aggregate face counters and
-/// fails a tick when egress drops appear (outbound queue full — a real
-/// health signal, not mere quiet). Detail carries the per-tick deltas.
+/// fails a tick when drops appear (an outbound queue or the input full — a
+/// real health signal, not mere quiet). Detail carries the per-tick deltas.
 pub fn forwarding_probe(face_states: Arc<dashmap::DashMap<FaceId, FaceState>>) -> Probe {
-    let prev: Arc<Mutex<(u64, u64)>> = Arc::new(Mutex::new((0, 0)));
+    let prev: Arc<Mutex<(u64, u64, u64)>> = Arc::default();
     Arc::new(move || {
         use std::sync::atomic::Ordering;
         let mut pkts = 0u64;
         let mut drops = 0u64;
+        let mut in_drops = 0u64;
         let mut unsat = 0u64;
         for st in face_states.iter() {
             let c = &st.counters;
@@ -183,19 +184,19 @@ pub fn forwarding_probe(face_states: Arc<dashmap::DashMap<FaceId, FaceState>>) -
                 + c.out_interests.load(Ordering::Relaxed)
                 + c.out_data.load(Ordering::Relaxed);
             drops += c.out_drops.load(Ordering::Relaxed);
+            in_drops += c.in_drops.load(Ordering::Relaxed);
             unsat += c.in_unsatisfied_interests.load(Ordering::Relaxed);
         }
-        let (p_pkts, p_drops) = {
-            let mut g = prev.lock().unwrap();
-            let old = *g;
-            *g = (pkts, drops);
-            old
-        };
+        let (p_pkts, p_drops, p_in_drops) =
+            std::mem::replace(&mut *prev.lock().unwrap(), (pkts, drops, in_drops));
         let d_pkts = pkts.saturating_sub(p_pkts);
         let d_drops = drops.saturating_sub(p_drops);
+        let d_in_drops = in_drops.saturating_sub(p_in_drops);
         (
-            d_drops == 0,
-            format!("pkt_delta={d_pkts} drop_delta={d_drops} unsat={unsat}"),
+            d_drops == 0 && d_in_drops == 0,
+            format!(
+                "pkt_delta={d_pkts} drop_delta={d_drops} in_drop_delta={d_in_drops} unsat={unsat}"
+            ),
         )
     })
 }
@@ -274,6 +275,27 @@ mod tests {
         );
         r.stop("link-0");
         assert_eq!(r.snapshot()[0].status, "stopped");
+    }
+
+    /// A packet lost before it was forwarded fails a tick as one lost after does.
+    #[test]
+    fn the_forwarding_probe_tells_what_is_lost_on_the_way_in() {
+        use std::sync::atomic::Ordering;
+        let (send, _queue) = tokio::sync::mpsc::channel(1);
+        let state = FaceState::new(
+            CancellationToken::new(),
+            ndn_transport::FacePersistency::OnDemand,
+            send,
+            0,
+        );
+        let faces = Arc::new(dashmap::DashMap::from_iter([(FaceId(1), state)]));
+        let probe = forwarding_probe(Arc::clone(&faces));
+        assert!(probe().0);
+        let face = faces.get(&FaceId(1)).unwrap();
+        face.counters.in_drops.fetch_add(3, Ordering::Relaxed);
+        let (ok, detail) = probe();
+        assert!(!ok && detail.contains("in_drop_delta=3"), "{detail}");
+        assert!(probe().0, "what was lost before is told once");
     }
 
     #[test]
