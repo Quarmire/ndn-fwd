@@ -501,13 +501,21 @@ impl Nat {
     /// ways, where the harness's namespace forwards it: whatever path the
     /// devices behind them punched dies, their paths to the relay stay.
     pub fn cut(&mut self, a: u8, b: u8) -> Result<(), String> {
-        let (pa, pb) = (self.nat_box(a).public, self.nat_box(b).public);
+        self.part(&[(self.nat_box(a).public, self.nat_box(b).public)])
+    }
+
+    /// As [`Nat::cut`], between the two addresses of each of `pairs`.
+    pub fn part(&mut self, pairs: &[(Ipv4Addr, Ipv4Addr)]) -> Result<(), String> {
+        let drops: String = pairs
+            .iter()
+            .flat_map(|(a, b)| [(a, b), (b, a)])
+            .map(|(a, b)| format!("\t\tip saddr {a} ip daddr {b} meta l4proto udp drop;\n"))
+            .collect();
         let ruleset = format!(
             "table inet {CUT_TABLE} {{\n\
              \tchain forward {{\n\
              \t\ttype filter hook forward priority 0;\n\
-             \t\tip saddr {pa} ip daddr {pb} meta l4proto udp drop;\n\
-             \t\tip saddr {pb} ip daddr {pa} meta l4proto udp drop;\n\
+             {drops}\
              \t}}\n\
              }}\n"
         );
@@ -518,7 +526,7 @@ impl Nat {
         Ok(())
     }
 
-    /// Undo [`Nat::cut`].
+    /// Undo [`Nat::cut`] and [`Nat::part`].
     pub fn heal(&mut self) -> Result<(), String> {
         self.run(None, &["nft", "delete", "table", "inet", CUT_TABLE])?;
         self.cut = false;

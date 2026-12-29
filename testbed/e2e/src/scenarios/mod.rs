@@ -24,6 +24,7 @@ mod folder;
 mod follower;
 mod invite;
 mod joined;
+mod kept;
 mod key_custody;
 mod lifecycle;
 mod membership;
@@ -68,6 +69,7 @@ pub const ALL: &[&str] = &[
     "address-change",
     "channels",
     "joined",
+    "kept",
     "key-custody",
 ];
 
@@ -100,6 +102,7 @@ pub fn run(name: &str, sc: &mut Scenario) -> Result<(), Abort> {
         "address-change" => address_change::run(sc),
         "channels" => channels::run(sc),
         "joined" => joined::run(sc),
+        "kept" => kept::run(sc),
         "key-custody" => key_custody::run(sc),
         other => unreachable!("unknown scenario {other}"),
     }

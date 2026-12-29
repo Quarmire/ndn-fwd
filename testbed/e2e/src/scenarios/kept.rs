@@ -1,0 +1,722 @@
+//! kept: what people share by their apps, with the programs they have: `ndn-agent`, `ndn-data` and
+//! apps that know `ndn_data_client::Data` alone, each person on a computer of their own (a network
+//! namespace), and a relay, a real `ndn-fwd`, between those who can't reach each other.
+//!
+//! The apps are ndn-agent's `service-peer` (feature `test-helper`): one command a line, one answer a
+//! line. Beside them it stands for the service on Ann's laptop, which her other computer has to be
+//! told to follow a collection by hand.
+//!
+//! Proves (STAGE-7-SERVICE §13, da2–da4, da6, da9):
+//! 1. da6: Bob, then Carol, join Ann's collection by a code; each reads what the others write. With
+//!    only the relay between Carol and them she goes on.
+//! 2. da4: Bob has no app open. What Ann writes comes all the same, and his app shows it later,
+//!    without a network.
+//! 3. da9: Ann's laptop is lost and removed: what it had written stands, what it writes later comes
+//!    nowhere, it reads nothing new, and the others go on.
+//! 4. da2: two apps of Ann's write 1,000 values each at once, one is killed on the way and started
+//!    again: all of them arrive, once, and what each sends live is heard.
+//! 5. da3: Bob's second app reads 10,000 values, and nothing leaves his computer for them.
+//! 6. da6: Ann lets Bob go: he is told, and hears nothing new; Carol goes on.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::Ipv4Addr;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::direct_paths::link_list;
+use super::shared::FAST_LINKS;
+use crate::nat::Nat;
+use crate::run::Op;
+use crate::scenarios::*;
+use crate::step::{Abort, Cx, Scenario, StepResult};
+use crate::world::{Enrolment, NodeCfg, QUIC_PORT, addr};
+
+const PROGRAMS: [&str; 3] = ["ndn-agent", "ndn-data", "service-peer"];
+const RELAY: &str = "/kr";
+const RELAY_HOST: u8 = 4;
+/// Within which what one wrote is read by another.
+const COMES: Duration = Duration::from_secs(60);
+/// One answer of an app.
+const ANSWERS: Duration = Duration::from_secs(120);
+/// How many values da2 and da3 take.
+const EACH: usize = 1_000;
+const MANY: usize = 10_000;
+
+/// A person's computer.
+#[derive(Clone)]
+struct Home {
+    node: &'static str,
+    root: PathBuf,
+    netns: PathBuf,
+    ip: Ipv4Addr,
+    /// Whose it is.
+    person: String,
+}
+
+impl Home {
+    fn new(cx: &mut Cx<'_>, node: &'static str, k: u8) -> StepResult<Home> {
+        let failed = |e: std::io::Error| format!("{node}'s directory: {e}");
+        let root = cx.w.dir.join(node);
+        fs::create_dir_all(root.join("bin")).map_err(failed)?;
+        // A battery nowhere, so that `ndn-data` stays when no app is open.
+        fs::create_dir_all(root.join("power")).map_err(failed)?;
+        for program in PROGRAMS {
+            symlink(cx.w.bins.dir.join(program), root.join("bin").join(program)).map_err(failed)?;
+        }
+        let run = root.join("run");
+        fs::create_dir_all(&run).map_err(failed)?;
+        fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).map_err(failed)?;
+        let nat = cx.w.nat.as_ref().ok_or("no network namespaces")?;
+        let roamer = nat.roamer(k);
+        Ok(Home {
+            node,
+            netns: roamer.device_netns(),
+            ip: roamer.home,
+            root,
+            person: String::new(),
+        })
+    }
+
+    fn dir(&self) -> String {
+        self.root.join("person").display().to_string()
+    }
+
+    fn env(&self) -> Vec<(&'static str, String)> {
+        let at = |p: &str| self.root.join(p).display().to_string();
+        let path = std::env::var("PATH").unwrap_or_default();
+        vec![
+            ("HOME", self.root.display().to_string()),
+            ("XDG_RUNTIME_DIR", at("run")),
+            ("XDG_DATA_HOME", at("share")),
+            ("PATH", format!("{}:{path}", at("bin"))),
+            ("NDN_DATA_POWER_SUPPLY", at("power")),
+            (
+                "RUST_LOG",
+                std::env::var("NDN_E2E_LOG").unwrap_or_else(|_| "warn".into()),
+            ),
+        ]
+    }
+
+    /// An app on this computer that isn't connected yet.
+    fn program(&self, cx: &mut Cx<'_>) -> StepResult<App> {
+        cx.note(&format!("$ service-peer &  (on {}'s computer)", self.node));
+        let op = Op::new("service-peer", self.root.join("bin/service-peer"))
+            .in_netns(self.netns.clone())
+            .arg(self.root.join("bin/ndn-agent").display().to_string());
+        let op = (self.env().into_iter()).fold(op, |op, (k, v)| op.env(k, v));
+        self.started(op.command())
+    }
+
+    fn started(&self, mut command: Command) -> StepResult<App> {
+        let log = self.root.join("apps.log");
+        let stderr = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .map_err(|e| format!("{}: {e}", log.display()))?;
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .spawn()
+            .map_err(|e| format!("{command:?}: {e}"))?;
+        let stdin = child.stdin.take().ok_or("the program has no stdin")?;
+        let stdout = child.stdout.take().ok_or("the program has no stdout")?;
+        let (tx, lines) = channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(App {
+            node: self.node,
+            child,
+            stdin,
+            lines,
+        })
+    }
+
+    /// A program connected to the agent.
+    fn connected(&self, cx: &mut Cx<'_>, name: &str) -> StepResult<App> {
+        let mut app = self.program(cx)?;
+        app.ok(cx, &format!("open {} {name}", self.dir()))?;
+        Ok(app)
+    }
+
+    /// An app with the person's collections, which starts `ndn-data` when none runs.
+    fn app(&self, cx: &mut Cx<'_>, name: &str) -> StepResult<App> {
+        let mut app = self.connected(cx, name)?;
+        app.ok(cx, "data")?;
+        Ok(app)
+    }
+
+    /// The packets that left this computer so far.
+    fn sent(&self) -> StepResult<u64> {
+        let out = Op::new("cat", PathBuf::from("cat"))
+            .in_netns(self.netns.clone())
+            .arg("/proc/net/dev")
+            .run();
+        let line = out.stdout.lines().find(|l| l.trim().starts_with("eth0:"));
+        line.and_then(|l| l.split(':').nth(1)?.split_whitespace().nth(9)?.parse().ok())
+            .ok_or_else(|| format!("no count of what {} sent: {}", self.node, out.stdout))
+    }
+
+    /// The `ndn-data` that runs here.
+    fn keepers(&self) -> Vec<u32> {
+        self.running(Some("ndn-data"))
+    }
+
+    /// The programs that run here, those of the name `program` or all.
+    fn running(&self, program: Option<&str>) -> Vec<u32> {
+        let mine = format!("HOME={}", self.root.display());
+        let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+        all.filter_map(|e| e.file_name().to_str()?.parse().ok())
+            .filter(|pid: &u32| {
+                let of = |what: &str| fs::read(format!("/proc/{pid}/{what}")).unwrap_or_default();
+                let words = of("cmdline");
+                let runs = String::from_utf8_lossy(words.split(|c| *c == 0).next().unwrap_or(&[]))
+                    .into_owned();
+                program.is_none_or(|p| Path::new(&runs).ends_with(p))
+                    && of("environ")
+                        .split(|c| *c == 0)
+                        .any(|v| v == mine.as_bytes())
+            })
+            .collect()
+    }
+}
+
+/// One program of a person's. Killed when it is dropped, as by a crash.
+struct App {
+    node: &'static str,
+    child: Child,
+    stdin: ChildStdin,
+    lines: Receiver<String>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl App {
+    fn tell(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<()> {
+        cx.note(&format!("{} < {}", self.node, shown(line)));
+        self.say(line)
+    }
+
+    fn say(&mut self, line: &str) -> StepResult<()> {
+        writeln!(self.stdin, "{line}").map_err(|e| format!("{}: {line}: {e}", self.node))
+    }
+
+    fn answer(&mut self, line: &str, within: Duration) -> StepResult<String> {
+        self.lines
+            .recv_timeout(within)
+            .map_err(|_| format!("{}: {line}: no answer in {within:?}", self.node))
+    }
+
+    /// The answer to `line`, whatever it is; not in the transcript.
+    fn ask(&mut self, line: &str) -> StepResult<String> {
+        self.say(line)?;
+        self.answer(line, ANSWERS)
+    }
+
+    fn ok(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<String> {
+        self.tell(cx, line)?;
+        let answer = self.answer(line, ANSWERS)?;
+        cx.note(&format!("{} > {answer}", self.node));
+        done(self.node, line, &answer)
+    }
+
+    /// `line`, asked again for as long as the answer is to try later.
+    fn at_last(&mut self, cx: &mut Cx<'_>, line: &str) -> StepResult<String> {
+        cx.note(&format!("{} < {}", self.node, shown(line)));
+        let start = Instant::now();
+        loop {
+            let answer = self.ask(line)?;
+            if !answer.starts_with("refused RetryLater") || start.elapsed() > COMES {
+                cx.note(&format!("{} > {answer}", self.node));
+                return done(self.node, line, &answer);
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// `line` is answered with `want` in the end.
+    fn until(&mut self, cx: &mut Cx<'_>, line: &str, want: &str) -> StepResult<()> {
+        let what = format!("{}: {} gives {want:?}", self.node, shown(line));
+        let mut last = String::new();
+        let took = wait_for(cx, &what, COMES, |_| {
+            last = self.ask(line)?;
+            Ok(last == format!("ok {want}"))
+        });
+        took.map_err(|e| format!("{e}; at last it was {last:?}"))?;
+        cx.evidence(&what);
+        Ok(())
+    }
+
+    /// What `from` sends live in `collection` is heard. A message nobody listens to yet is lost, so
+    /// it is sent until then.
+    fn hears(
+        &mut self,
+        cx: &mut Cx<'_>,
+        from: &mut App,
+        collection: &str,
+        text: &str,
+    ) -> StepResult<()> {
+        let start = Instant::now();
+        for sent in 1.. {
+            from.ok(cx, &format!("app-emit {collection} /live {text}"))?;
+            loop {
+                let next = self.ask("app-heard")?;
+                let next = done(self.node, "app-heard", &next)?;
+                if next == format!("live /live {text}") {
+                    cx.evidence(&format!("{} hears {text}, sent {sent} times", self.node));
+                    return Ok(());
+                }
+                if next == "nothing" {
+                    break;
+                }
+            }
+            if start.elapsed() > COMES {
+                break;
+            }
+        }
+        Err(format!("{}: {text}, sent live, wasn't heard", self.node))
+    }
+
+    /// What is kept in `collection` below one of `under`, by path, once there are `n` of it.
+    fn all(
+        &mut self,
+        cx: &mut Cx<'_>,
+        collection: &str,
+        under: &[&str],
+        n: usize,
+    ) -> StepResult<BTreeMap<String, String>> {
+        self.ok(cx, &format!("app-get {collection}"))?;
+        let mut all = BTreeMap::new();
+        let start = Instant::now();
+        loop {
+            let next = self.ask("app-heard")?;
+            let next = done(self.node, "app-heard", &next)?;
+            match next.split_once(' ') {
+                Some(("live", _)) => {}
+                Some(("notice", what)) => {
+                    return Err(format!("{}: the stream says {what}", self.node));
+                }
+                Some((path, value))
+                    if path
+                        .rsplit_once('/')
+                        .is_some_and(|(b, _)| under.contains(&b)) =>
+                {
+                    all.insert(path.to_owned(), value.to_owned());
+                }
+                _ => {}
+            }
+            if all.len() >= n {
+                return Ok(all);
+            }
+            if start.elapsed() > COMES * 5 {
+                return Err(format!("{}: {} of {n} came", self.node, all.len()));
+            }
+        }
+    }
+}
+
+/// `line` with the collection's name, which says nothing to a reader, left out.
+fn shown(line: &str) -> String {
+    let words = line.split(' ').map(|w| match w.contains("/keyword=pol/") {
+        true => "<trip>",
+        false => w,
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+fn done(node: &str, line: &str, answer: &str) -> StepResult<String> {
+    match answer.strip_prefix("ok") {
+        Some(rest) => Ok(rest.trim().to_owned()),
+        None => Err(format!("{node}: {line}: {answer}")),
+    }
+}
+
+/// `from` writes `text` at `path` and each of `to` reads it.
+fn shares(
+    cx: &mut Cx<'_>,
+    all: &str,
+    from: &mut App,
+    path: &str,
+    text: &str,
+    to: &mut [&mut App],
+) -> StepResult<()> {
+    from.at_last(cx, &format!("app-put {all} {path} {text}"))?;
+    for app in to {
+        app.until(cx, &format!("app-read {all} {path}"), text)?;
+    }
+    Ok(())
+}
+
+/// How many of `/<below>/0…` hold their own number.
+fn numbered(all: &BTreeMap<String, String>, below: &str, n: usize) -> usize {
+    (0..n)
+        .filter(|i| all.get(&format!("{below}/{i}")) == Some(&i.to_string()))
+        .count()
+}
+
+/// `n` computers, or why there are none (then the scenario is skipped).
+fn computers(sc: &mut Scenario, n: usize) -> Result<bool, Abort> {
+    if let Some(why) = Nat::missing() {
+        sc.skip("build a network namespace for each computer", &why);
+        return Ok(false);
+    }
+    if let Some(p) = PROGRAMS
+        .iter()
+        .find(|p| !sc.world.bins.dir.join(p).exists())
+    {
+        let why = format!("{p} isn't built (the sibling ndn-agent; README.md)");
+        sc.skip("take the programs people have from ndn-agent", &why);
+        return Ok(false);
+    }
+    sc.step(
+        &format!("build a network namespace for each of {n} computers"),
+        |cx| {
+            let mut nat = Nat::new(cx.w.dir.join("nat"))?;
+            for _ in 0..n {
+                nat.add_roamer()?;
+            }
+            cx.w.nat = Some(nat);
+            Ok(())
+        },
+    )?;
+    Ok(true)
+}
+
+/// A computer with a person made on it.
+fn person(cx: &mut Cx<'_>, node: &'static str, k: u8) -> StepResult<Home> {
+    let mut home = Home::new(cx, node, k)?;
+    let create = format!("create {}", home.dir());
+    home.person = home.program(cx)?.ok(cx, &create)?;
+    Ok(home)
+}
+
+/// Another computer of `first`'s person, paired over the network.
+fn paired(cx: &mut Cx<'_>, first: &Home, node: &'static str, k: u8) -> StepResult<Home> {
+    let mut home = Home::new(cx, node, k)?;
+    home.person = first.person.clone();
+    let mut app = first.connected(cx, "identity")?;
+    let made = app.ok(cx, "code")?;
+    let (id, code) = made.split_once(' ').ok_or("the code has no id")?;
+    let pair = format!("pair {} {node} {code}", home.dir());
+    let mut joining = home.program(cx)?;
+    joining.tell(cx, &pair)?;
+    app.ok(cx, &format!("let-in {id}"))?;
+    let answer = joining.answer(&pair, ANSWERS)?;
+    done(node, &pair, &answer)?;
+    Ok(home)
+}
+
+/// The service of `home`, which follows `collection` as `from` on Ann's desk has it.
+fn follows(cx: &mut Cx<'_>, home: &Home, collection: &str, from: &mut App) -> StepResult<App> {
+    let mut service = home.connected(cx, "ndn-data")?;
+    service.ok(cx, &format!("serve {}/data", home.dir()))?;
+    let value = from.at_last(cx, &format!("app-put {collection} /rules yes"))?;
+    let rules = from.ok(cx, &format!("rules {collection} {value}"))?;
+    let desk = format!("{}/admin/desk", home.person);
+    service.ok(cx, &format!("follow {collection} {rules} {desk}"))?;
+    // What was announced before it listened isn't announced again at once.
+    let mut puts = 0;
+    let what = format!("{} follows the collection", home.node);
+    wait_for(cx, &what, COMES, |cx| {
+        puts += 1;
+        from.at_last(cx, &format!("app-put {collection} /rules {puts}"))?;
+        thread::sleep(Duration::from_secs(1));
+        Ok(service.ask(&format!("read {collection} /rules"))? == format!("ok {puts}"))
+    })?;
+    Ok(service)
+}
+
+pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
+    if !computers(sc, 4)? {
+        return Ok(());
+    }
+    let relay = NodeCfg {
+        quic_listen: true,
+        ..Default::default()
+    };
+    sc.world.add("relay", RELAY_HOST, relay);
+    let relay_key = sc.step("an open community relay starts", |cx| {
+        cx.concept("open community relay");
+        let root = init_root(cx, "relay", RELAY, "relay", Enrolment::NewDefault)?;
+        let relay = cx.w.node_mut("relay");
+        relay.cfg.identity = Some(root.identity);
+        relay.cfg.extra_toml = format!(
+            "[relays]\nnamespace = false\n\n[relay_service]\nserve = \"open\"\n\n{FAST_LINKS}"
+        );
+        cx.start("relay")?;
+        let key = link_list(cx, "relay")?.key;
+        key.ok_or_else(|| "the relay's link list shows no key".to_owned())
+    })?;
+
+    let (ann, laptop, bob, carol) = sc.step(
+        "Ann, Bob and Carol are made, and Ann's laptop is paired with her desk over the network; \
+         Ann and Carol use the relay",
+        |cx| {
+            cx.concept("a person made by their first app");
+            let ann = person(cx, "ann", 1)?;
+            let (bob, carol) = (person(cx, "bob", 3)?, person(cx, "carol", 4)?);
+            let endpoint = format!("{}:{QUIC_PORT}", addr(RELAY_HOST));
+            // `ndn-agent relay add` advertises a Hub of the person's own; this relay is a stranger's.
+            for home in [&ann, &carol] {
+                let file = Path::new(&home.dir()).join("person.toml");
+                let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+                let had = fs::read_to_string(&file).map_err(failed)?;
+                let relay = format!(
+                    "\n[[links.relays]]\nendpoint = \"{endpoint}\"\nkey = \"{relay_key}\"\n"
+                );
+                fs::write(&file, had + &relay).map_err(failed)?;
+            }
+            let laptop = paired(cx, &ann, "laptop", 2)?;
+            Ok((ann, laptop, bob, carol))
+        },
+    )?;
+
+    let (mut hers, mut his, trip) = sc.step(
+        "da6: Ann shares a collection by an app; Bob's app joins by her code, and each reads what \
+         the other writes",
+        |cx| {
+            cx.concept("joining a collection by a short code");
+            let (mut hers, mut his) = (ann.app(cx, "notes")?, bob.app(cx, "notes")?);
+            let trip = hers.at_last(cx, "app-make shared")?;
+            shares(cx, &trip, &mut hers, "/first", "packing-list", &mut [])?;
+            let code = hers.at_last(cx, &format!("app-invite {trip}"))?;
+            if his.at_last(cx, &format!("app-join {code}"))? != trip {
+                return Err("Bob joined another collection".into());
+            }
+            his.until(cx, &format!("app-read {trip} /first"), "packing-list")?;
+            shares(cx, &trip, &mut his, "/bob", "hotel", &mut [&mut hers])?;
+            shares(cx, &trip, &mut hers, "/ann", "tickets", &mut [&mut his])?;
+            Ok((hers, his, trip))
+        },
+    )?;
+
+    let mut carols = sc.step(
+        "da6: Carol's app joins too, then loses the way to Ann and to Bob: by the relay alone she \
+         reads both, and they her",
+        |cx| {
+            cx.concept("a relay between two people who can't reach each other");
+            let mut carols = carol.app(cx, "notes")?;
+            let code = hers.at_last(cx, &format!("app-invite {trip}"))?;
+            carols.at_last(cx, &format!("app-join {code}"))?;
+            carols.until(cx, &format!("app-read {trip} /bob"), "hotel")?;
+            let nat = cx.w.nat.as_mut().ok_or("no network namespaces")?;
+            nat.part(&[
+                (carol.ip, ann.ip),
+                (carol.ip, bob.ip),
+                (carol.ip, laptop.ip),
+            ])?;
+            let (to, text) = ([&mut hers, &mut his], "by-the-relay");
+            let [hers, his] = to;
+            shares(cx, &trip, &mut carols, "/carol", text, &mut [hers, his])?;
+            shares(cx, &trip, his, "/bob2", "welcome", &mut [&mut carols])?;
+            Ok(carols)
+        },
+    )?;
+
+    let mut his = sc.step(
+        "da4: Bob has no app open; what Ann writes comes all the same, and his app shows it when \
+         his computer has no network",
+        |cx| {
+            cx.concept("values arrive with no app open");
+            let keeps = bob.keepers();
+            drop(his);
+            hers.at_last(cx, &format!("app-put {trip} /away while-away"))?;
+            thread::sleep(Duration::from_secs(10));
+            let nat = cx.w.nat.as_mut().ok_or("no network namespaces")?;
+            nat.heal()?;
+            let all = [ann.ip, laptop.ip, carol.ip].map(|ip| (bob.ip, ip));
+            nat.part(&[&all[..], &[(carol.ip, ann.ip), (carol.ip, laptop.ip)]].concat())?;
+            let mut his = bob.app(cx, "notes")?;
+            let read = his.ok(cx, &format!("app-read {trip} /away"))?;
+            if read != "while-away" {
+                return Err(format!(
+                    "Bob's app shows {read:?} of what came while he was away"
+                ));
+            }
+            if bob.keepers() != keeps || keeps.len() != 1 {
+                let now = bob.keepers();
+                return Err(format!(
+                    "the ndn-data of Bob's was {keeps:?} and is {now:?}"
+                ));
+            }
+            his.ok(cx, &format!("app-put {trip} /offline from-the-train"))?;
+            let nat = cx.w.nat.as_mut().ok_or("no network namespaces")?;
+            nat.heal()?;
+            hers.until(cx, &format!("app-read {trip} /offline"), "from-the-train")?;
+            Ok(his)
+        },
+    )?;
+
+    sc.step(
+        "da9: Ann's laptop follows the collection and writes in it, is lost and removed: what it \
+         wrote stands with everybody, what it writes then comes nowhere, it reads nothing new, \
+         and the others go on",
+        |cx| {
+            cx.concept("removing a device that is in collections");
+            let mut lost = follows(cx, &laptop, &trip, &mut hers)?;
+            let first = lost.ask(&format!("read {trip} /first"))?;
+            cx.evidence(&format!("the laptop reads what was there before: {first}"));
+            lost.at_last(cx, &format!("put {trip} /before the-laptop's"))?;
+            for app in [&mut hers, &mut his, &mut carols] {
+                app.until(cx, &format!("app-read {trip} /before"), "the-laptop's")?;
+            }
+            let asked = ann.connected(cx, "cli")?.ok(cx, "revoke laptop")?;
+            cx.evidence(&format!("Ann was asked: {asked}"));
+            let _ = lost.ask(&format!("put {trip} /later stolen"))?;
+            let text = "without-the-laptop";
+            shares(
+                cx,
+                &trip,
+                &mut hers,
+                "/new",
+                text,
+                &mut [&mut his, &mut carols],
+            )?;
+            shares(
+                cx,
+                &trip,
+                &mut his,
+                "/on",
+                "on",
+                &mut [&mut hers, &mut carols],
+            )?;
+            thread::sleep(Duration::from_secs(5));
+            for app in [&mut hers, &mut his, &mut carols] {
+                for (path, want) in [("/before", "the-laptop's"), ("/later", "nothing")] {
+                    let read = app.ok(cx, &format!("app-read {trip} {path}"))?;
+                    if read != want {
+                        return Err(format!("{} reads {read:?} at {path}", app.node));
+                    }
+                }
+            }
+            let read = lost.ask(&format!("read {trip} /new"))?;
+            if read.contains(text) {
+                return Err("the removed laptop reads what was written after it".into());
+            }
+            cx.evidence(&format!("the removed laptop is told: {read}"));
+            Ok(())
+        },
+    )?;
+
+    sc.step(
+        "da2: two apps of Ann's write 1,000 values each at once; one is killed on the way and \
+         started again; Bob gets all of them, and hears what both send live",
+        |cx| {
+            cx.concept("several programs of one device in one collection");
+            let mut two = ann.app(cx, "sketch")?;
+            let puts = |below: &str| format!("app-put-many {trip} {below} {EACH}");
+            hers.tell(cx, &puts("/one"))?;
+            two.tell(cx, &puts("/two"))?;
+            thread::sleep(Duration::from_millis(1_500));
+            if two.lines.try_recv().is_ok() {
+                return Err("the second app was done before it could be killed".into());
+            }
+            drop(two);
+            let mut two = ann.app(cx, "sketch")?;
+            let start = Instant::now();
+            two.ok(cx, &puts("/two"))?;
+            let one = hers.answer("app-put-many", COMES * 5)?;
+            done("ann", "app-put-many", &one)?;
+            cx.evidence(&format!("written after {:?}", start.elapsed()));
+            for below in ["/one", "/two"] {
+                let all = his.all(cx, &trip, &[below], EACH)?;
+                let good = numbered(&all, below, EACH);
+                if good != EACH {
+                    return Err(format!("of {EACH} values below {below} Bob has {good}"));
+                }
+            }
+            for (app, text) in [(&mut hers, "one"), (&mut two, "two")] {
+                his.hears(cx, app, &trip, text)?;
+            }
+            // Two writers of one device's stream would number two versions alike, which each
+            // `ndn-data` tells its person.
+            for home in [&ann, &bob, &carol] {
+                let file = Path::new(&home.dir()).join("data.log");
+                let log =
+                    fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                if let Some(line) = log.lines().find(|l| l.contains("a person should know")) {
+                    return Err(format!("{}: {line}", home.node));
+                }
+            }
+            Ok(())
+        },
+    )?;
+
+    sc.step(
+        "da3: of 10,000 values that Bob's computer has, his second app reads each, and nothing \
+         leaves the computer for it",
+        |cx| {
+            cx.concept("what a device holds is never asked of the network");
+            let mut below = vec!["/one", "/two"];
+            let before = bob.sent()?;
+            for more in ["/3", "/4", "/5", "/6", "/7", "/8", "/9", "/10"] {
+                let start = Instant::now();
+                hers.ok(cx, &format!("app-put-many {trip} {more} {EACH}"))?;
+                cx.note(&format!("written in {:?}", start.elapsed()));
+                below.push(more);
+            }
+            his.all(cx, &trip, &below[2..], MANY - 2 * EACH)?;
+            let coming = bob.sent()? - before;
+            thread::sleep(Duration::from_secs(5));
+            let before = bob.sent()?;
+            let start = Instant::now();
+            let mut second = bob.app(cx, "sketch")?;
+            let all = second.all(cx, &trip, &below, MANY)?;
+            let read: usize = below.iter().map(|b| numbered(&all, b, EACH)).sum();
+            let (took, sent) = (start.elapsed(), bob.sent()? - before);
+            thread::sleep(took);
+            let idle = bob.sent()? - before - sent;
+            let what = format!(
+                "{read} values read in {took:?}; {sent} packets left meanwhile, {idle} in as long \
+                 a time without reading, {coming} while 8,000 of them came"
+            );
+            cx.evidence(&what);
+            if read < MANY {
+                return Err(what);
+            }
+            // The links' own packets go on; one ask for each value would be 10,000.
+            if sent > idle + MANY as u64 / 100 {
+                return Err(what);
+            }
+            Ok(())
+        },
+    )?;
+
+    sc.step(
+        "da6: Ann lets Bob go: he is told so and reads nothing new, and Carol goes on",
+        |cx| {
+            cx.concept("letting somebody go");
+            hers.ok(cx, &format!("app-let-go {trip} {}", bob.person))?;
+            wait_for(cx, "Bob is told that he is let go", COMES, |_| {
+                let said = his.ask(&format!("app-put {trip} /bob3 more"))?;
+                Ok(said.starts_with("refused AskOwner"))
+            })?;
+            let text = "without-Bob";
+            shares(cx, &trip, &mut hers, "/last", text, &mut [&mut carols])?;
+            shares(cx, &trip, &mut carols, "/last2", text, &mut [&mut hers])?;
+            let read = his.ask(&format!("app-read {trip} /last"))?;
+            if read.contains(text) {
+                return Err("Bob, let go, reads on".into());
+            }
+            cx.evidence(&format!("Bob is told: {read}"));
+            Ok(())
+        },
+    )
+}

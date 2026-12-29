@@ -58,7 +58,7 @@ SCENARIOS: lifecycle, lifecycle-push, recovery-destroyed,
            recovery-compromised, negatives, approval, quic-links,
            direct-paths, phone-links, pairing, device-ending, relays, on-demand, membership,
            multi-prefix, tui, dv, notes, shared, stolen, folder, invite,
-           self-certifying, follower, address-change, channels, joined, key-custody
+           self-certifying, follower, address-change, channels, joined, kept, key-custody
            (key-custody needs dbus-run-session and gnome-keyring-daemon on PATH)
 ";
 
@@ -226,6 +226,26 @@ fn binaries(args: &Args) -> Result<PathBuf, String> {
             .success();
         if !ok {
             return Err("cargo build of join-device failed".into());
+        }
+        // What people have, and the apps of `kept`, from the ndn-agent workspace.
+        let agent = ws.join("../ndn-agent");
+        if agent.exists() {
+            println!("ndn-e2e: building ndn-agent, ndn-data and service-peer (kept) …");
+            for package in [
+                &["ndn-agent"][..],
+                &["ndn-agent-data", "--features", "test-helper"],
+            ] {
+                let ok = Command::new("cargo")
+                    .args(["build", "--bins", "-p"])
+                    .args(package)
+                    .current_dir(&agent)
+                    .status()
+                    .map_err(|e| format!("cargo: {e}"))?
+                    .success();
+                if !ok {
+                    return Err(format!("cargo build of {} failed", package[0]));
+                }
+            }
         }
     }
     let meta = Command::new("cargo")

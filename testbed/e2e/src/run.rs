@@ -111,7 +111,8 @@ impl Op {
         s
     }
 
-    fn command(&self) -> Command {
+    /// To start it otherwise than [`Op::run`] and [`Op::spawn_logged`] do.
+    pub fn command(&self) -> Command {
         // nsenter and setpriv exec the next program (no fork), so the
         // child's PID stays the program's: `Proc::stop` signals it.
         let mut argv: Vec<std::ffi::OsString> = Vec::new();
