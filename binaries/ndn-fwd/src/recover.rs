@@ -593,6 +593,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             RevokedKind::UnkeptKit => "a recovery kit not named with --keep-kit",
             RevokedKind::OldRoot => "the old root",
             RevokedKind::OldRootDeviceKey => "a key of the old root device",
+            RevokedKind::OwnOldKey => "the key this device had until now",
         };
         println!("revoked        = {key} ({what})");
     }
