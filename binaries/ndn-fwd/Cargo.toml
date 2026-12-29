@@ -39,9 +39,6 @@ default = ["spsc-shm", "websocket", "serial", "l2", "fec", "rate-limit", "os-key
 # headers needed. Without it, keys kept in the keychain are refused
 # `key-store-not-built` and new keys need `--key-store file`.
 os-keyring  = ["dep:ndn-keychain"]
-# Per-worker partitioned forwarding data plane (selected via `[engine]
-# data_plane = "partitioned"`). Without it, that config falls back to shared.
-partitioned-fwd = ["ndn-engine/partitioned-fwd"]
 spsc-shm    = ["dep:ndn-face-shm", "dep:ndn-ipc-shm"]
 websocket   = ["dep:ndn-face-websocket", "dep:tokio-tungstenite"]
 serial      = ["dep:ndn-face-serial"]

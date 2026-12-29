@@ -46,8 +46,7 @@ cargo build --release -p ndn-fwd
 The default build ships `spsc-shm`, `websocket`, `serial`, `l2`,
 `fec`, `rate-limit`, `os-keyring`, and `quic`. Everything else is
 opt-in at compile time: `webtransport`, `bluetooth`, `webrtc`,
-`radio`, `af-xdp`, `cclf`, `smtp`, `console`, `yubikey-piv`, and
-`partitioned-fwd`:
+`radio`, `af-xdp`, `cclf`, `smtp`, `console`, and `yubikey-piv`:
 
 ```bash
 cargo build --release -p ndn-fwd --features webtransport
