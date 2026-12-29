@@ -594,6 +594,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             RevokedKind::OldRoot => "the old root",
             RevokedKind::OldRootDeviceKey => "a key of the old root device",
             RevokedKind::OwnOldKey => "the key this device had until now",
+            RevokedKind::OtherDevice => "another of your devices; pair it again",
         };
         println!("revoked        = {key} ({what})");
     }
