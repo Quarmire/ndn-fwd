@@ -282,6 +282,17 @@ fn wait_direct_gone(cx: &mut Cx<'_>, a: &str, b: &str, within: Duration) -> Step
 /// `node`'s QUIC link faces: remote address and packets in and out
 /// (Interests, Data and Nacks).
 pub(super) fn quic_faces(cx: &mut Cx<'_>, node: &str) -> StepResult<Vec<(SocketAddrV4, u64)>> {
+    Ok(quic_counts(cx, node)?
+        .into_iter()
+        .map(|(remote, packets, _)| (remote, packets))
+        .collect())
+}
+
+/// [`quic_faces`], with how many Data came in from the peer as well.
+pub(super) fn quic_counts(
+    cx: &mut Cx<'_>,
+    node: &str,
+) -> StepResult<Vec<(SocketAddrV4, u64, u64)>> {
     let sock = cx.w.node(node).sock().display().to_string();
     let op = cx
         .tool("ndn-ctl")
@@ -290,11 +301,11 @@ pub(super) fn quic_faces(cx: &mut Cx<'_>, node: &str) -> StepResult<Vec<(SocketA
     if !out.success() {
         return Err(format!("face list on {node}: {}", out.status_text()));
     }
-    let mut rows: Vec<(Option<SocketAddrV4>, u64)> = Vec::new();
+    let mut rows: Vec<(Option<SocketAddrV4>, u64, u64)> = Vec::new();
     for line in out.stdout.lines() {
         let t = line.trim();
         if t.starts_with("faceid=") {
-            rows.push((None, 0));
+            rows.push((None, 0, 0));
             continue;
         }
         let Some(row) = rows.last_mut() else { continue };
@@ -310,14 +321,18 @@ pub(super) fn quic_faces(cx: &mut Cx<'_>, node: &str) -> StepResult<Vec<(SocketA
                             .map_err(|_| format!("face list on {node}: unreadable {t:?}"))
                     });
                 if let Some(v) = v {
-                    row.1 += v?;
+                    let v = v?;
+                    row.1 += v;
+                    if t.starts_with("in:") && w.starts_with("data=") {
+                        row.2 += v;
+                    }
                 }
             }
         }
     }
     Ok(rows
         .into_iter()
-        .filter_map(|(r, p)| r.map(|r| (r, p)))
+        .filter_map(|(r, packets, data)| r.map(|r| (r, packets, data)))
         .collect())
 }
 

@@ -22,7 +22,7 @@ use std::net::Ipv4Addr;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::direct_paths::{LinkList, PathLine, link_list, quic_faces};
+use super::direct_paths::{LinkList, PathLine, link_list, quic_counts, quic_faces};
 use crate::nat::{Nat, NatKind};
 use crate::scenarios::*;
 use crate::step::{Abort, Cx, Scenario, StepResult};
@@ -49,6 +49,16 @@ fn relay_packets(cx: &mut Cx<'_>, publics: &[Ipv4Addr]) -> StepResult<u64> {
         .into_iter()
         .filter(|(r, _)| publics.contains(r.ip()))
         .map(|(_, p)| p)
+        .sum())
+}
+
+/// Data the relay got from the device behind the box `public`: what it carries of a fetch from
+/// that device, without what the devices ask of the relay itself meanwhile.
+fn relayed_from(cx: &mut Cx<'_>, public: Ipv4Addr) -> StepResult<u64> {
+    Ok(quic_counts(cx, "relay")?
+        .into_iter()
+        .filter(|(r, ..)| *r.ip() == public)
+        .map(|(.., data)| data)
         .sum())
 }
 
@@ -229,17 +239,17 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             cx.publish("m1", &n("/member/m1/warm"), &warm, None, None)?;
             fetch_within(cx, "m2", &n("/member/m1/warm"), &warm, SHORT)?;
             cx.publish("m1", &n("/member/m1/album"), &album, None, None)?;
-            let before = relay_packets(cx, &[pub_a, pub_b])?;
+            let before = relayed_from(cx, pub_a)?;
             fetch_within(cx, "m2", &n("/member/m1/album"), &album, SHORT)?;
-            let after = relay_packets(cx, &[pub_a, pub_b])?;
+            let after = relayed_from(cx, pub_a)?;
             cx.evidence(&format!(
-                "{} segments; relay packets on m1's and m2's links {before} → {after} (+{})",
+                "{} segments; Data the relay got from m1 {before} → {after} (+{})",
                 album.len().div_ceil(SEGMENT),
                 after.saturating_sub(before)
             ));
             if after != before {
                 return Err(format!(
-                    "the relay carried {} packets of the fetch",
+                    "the relay carried {} Data of the fetch",
                     after.saturating_sub(before)
                 ));
             }
