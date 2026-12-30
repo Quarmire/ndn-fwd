@@ -48,7 +48,7 @@ use ndn_namespace::publish::{OwnCertificates, PublishedContexts};
 use ndn_namespace::{ContextStore as _, PibContextStore};
 use ndn_notice::{Contexts, Notices, group_of};
 use ndn_object::{
-    Draft, KIND_DATA_MIN, LocalLedger, Net, ObjectRoot, Objects, Oid, Store, VersionName,
+    Draft, KIND_DATA_MIN, LocalLedger, Net, ObjectRoot, Objects, Oid, SHARED, Store, VersionName,
     key_digest,
 };
 use ndn_packet::encode::{DataBuilder, InterestBuilder};
@@ -850,9 +850,7 @@ impl Device {
     async fn create(&self, id: &str) -> Result<serde_json::Value, Refused> {
         let oid = Oid {
             root: ObjectRoot::derived(&self.person, id.as_bytes()),
-            readable: vec![NameComponent::generic(Bytes::copy_from_slice(
-                id.as_bytes(),
-            ))],
+            readable: vec![NameComponent::generic(Bytes::from_static(SHARED))],
         };
         let claim = self.claim(&oid.pid()).await?;
         let body = PolicyBody {
