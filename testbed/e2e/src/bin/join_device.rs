@@ -38,7 +38,7 @@ use ndn_app::{EngineAppExt, ServeGuard};
 use ndn_cert::{CertError, ContextRefresh, LinkAdoption, client::CaExchange};
 use ndn_engine::{EngineBuilder, EngineConfig, ForwarderEngine};
 use ndn_face_quic::{KeyFingerprint, LinkEndpoint, LinkKey, LinkKeySource, LinkTransportConfig};
-use ndn_join::{Adoption, Anchor, Host, Joins, Offer, Parts};
+use ndn_join::{Adoption, Anchor, Host, Joins, Line, Offer, Parts, Stranger};
 use ndn_link::{
     ConfiguredEndpoints, DeviceMemory, DirectOptions, EngineFaces, HostCandidates, LinkHints,
     LinkSetup, LinkTrust, Links, MemoryOptions, PeerSpec, RelayOptions, RelayService, RelaySource,
@@ -436,6 +436,13 @@ impl Host for Service {
             Ok(())
         })
     }
+
+    /// This program has nobody to ask whether somebody is to be believed by another root key.
+    fn line_of<'a>(&'a self, _: &'a Stranger) -> BoxFuture<'a, Result<Line, Refused>> {
+        Box::pin(async { Err(no(NextStep::RetryLater, "this program reads no other line")) })
+    }
+
+    fn ask_about(&self, _: &Stranger, _: &Line) {}
 
     fn follow<'a>(
         &'a self,
