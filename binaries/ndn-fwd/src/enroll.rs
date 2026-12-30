@@ -275,6 +275,63 @@ pub(crate) mod tests {
         }
     }
 
+    /// Who hears that an approved request enrolled can enroll again at once,
+    /// also while the node still asks for the namespace's newest trust
+    /// context, to judge its other certificates, and nobody answers it.
+    #[tokio::test]
+    async fn an_enrollment_told_of_no_longer_keeps_the_next_one_waiting() {
+        let (root_dev, device) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let node = node(root_dev.path(), device.path(), &["member-m1"]).await;
+        let first = request(&node, "member", "member-m1", "laptop", false);
+        enroll(&node.admin, first).await.expect("enrolls");
+        let (unanswered, _open) = ndn_face::local::InProcFace::new(ndn_transport::FaceId(900), 64);
+        let engine = node.admin.ns.engine();
+        engine.add_face(unanswered, CancellationToken::new());
+        let contexts = ndn_cert::rdr_prefix(&"/home/bob".parse().unwrap());
+        engine.fib().remove_prefix(&contexts);
+        engine
+            .fib()
+            .add_nexthop(&contexts, ndn_transport::FaceId(900), 0);
+
+        let mut events = node.admin.ns.events();
+        let approval =
+            |role: &str, name: &str| approval_request(node.fingerprint, role, name, true);
+        let (tablet, relay) = (approval("admin", "tablet"), approval("node", "relay"));
+        let admin = Arc::new(node.admin);
+        let cancel = CancellationToken::new();
+        spawn_status_watch(Arc::clone(&admin), cancel.clone(), &TaskTracker::new());
+
+        let EnrollOutcome::Pending(pending) =
+            enroll(&admin, tablet).await.expect("the request is made")
+        else {
+            panic!("an admin certificate waits for an admin's approval")
+        };
+        node.approvals
+            .decide_locally(&pending.request, ndn_cert::Decision::Approve, "alice")
+            .unwrap();
+        enrolled_told(&mut events).await;
+        enroll(&admin, relay).await.expect("not busy");
+        cancel.cancel();
+        node.shutdown.shutdown().await;
+    }
+
+    /// Wait until the node tells of an enrollment.
+    async fn enrolled_told(events: &mut tokio::sync::broadcast::Receiver<ndn_mgmt::TrustEvent>) {
+        use ndn_cert::report::MembershipChange::Enrolled;
+        let told = async {
+            loop {
+                if let ndn_mgmt::TrustEvent::MembershipChanged(m) = events.recv().await.unwrap()
+                    && m.change == Enrolled
+                {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), told)
+            .await
+            .expect("the enrollment is told of");
+    }
+
     /// Of two adoptions of one namespace, the one finishing last never
     /// stores (or publishes) an older version than the keyring holds.
     #[tokio::test]
