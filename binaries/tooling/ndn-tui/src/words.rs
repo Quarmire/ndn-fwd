@@ -1088,10 +1088,15 @@ fn approval_phrase(w: &W<'_>) -> Option<String> {
                 _ => "decided",
             };
             format!(
-                "{} was {state} already; a decision is final",
+                "{} was {state} already, and is decided once",
                 w.named("request", "the request")
             )
         }
+        "approval-issued" => format!(
+            "{} was approved and its certificate issued: revoke the key{}",
+            w.named("request", "the request"),
+            w.wrap("key", " ", "")
+        ),
         "approval-expired" => format!(
             "{} expired undecided{}; the device must ask again",
             w.named("request", "the request"),
