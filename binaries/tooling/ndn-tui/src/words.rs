@@ -685,10 +685,6 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
             "the trust settings of {ns} could not be fetched{}. Try again later",
             w.error()
         ),
-        "trust-change-in-progress" => format!(
-            "another change to this trusted prefix is under way{}: wait for it to finish",
-            w.paren("error")
-        ),
         "context-refused" => format!(
             "the trust settings of {ns} failed their checks{}: make sure the link is the right one",
             w.paren("error")
