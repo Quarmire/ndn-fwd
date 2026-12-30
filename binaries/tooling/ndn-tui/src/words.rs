@@ -171,13 +171,9 @@ pub fn trust_event(e: &TrustEvent) -> Option<String> {
             ),
             RenewalFailure::Unknown => format!("renewing {key} failed"),
         },
-        TrustEvent::ContextForgotten {
-            namespace, cause, ..
-        } => match cause.as_str() {
-            "genesis-fork" => format!(
-                "{namespace} was dropped from this device: two first versions of it exist, both \
-                 signed by the key its name comes from. Ask the person, through someone you both \
-                 trust, which is theirs, then follow it again"
+        TrustEvent::ContextForgotten { namespace, cause } => match cause.as_str() {
+            "replaced" => format!(
+                "{namespace} is followed by another main key from now on, as was said yes to here"
             ),
             _ => format!("{namespace} was forgotten: follow it again to trust it"),
         },
@@ -192,6 +188,22 @@ pub fn trust_event(e: &TrustEvent) -> Option<String> {
              {jumped_to} on), and another of your devices holds a newer line (version \
              {offered}): recover again with this device connected to it or to your Hub"
         ),
+        TrustEvent::OtherLine {
+            namespace,
+            held,
+            offered,
+        } => {
+            let other = match offered {
+                0 => String::new(),
+                v => format!(" (version {v})"),
+            };
+            format!(
+                "somebody shows {namespace} by another main key{other}. Its owner may have \
+                 recovered, or somebody has their old key. Nothing changed: this device goes on \
+                 with what it has (version {held}). Ask the person, when you meet or call, and \
+                 compare the fingerprint of their main key; a new code of theirs settles it"
+            )
+        }
         TrustEvent::KitRefreshDue {
             namespace,
             version,
@@ -677,7 +689,7 @@ fn trust_phrase(w: &W<'_>) -> Option<String> {
         ),
         "genesis-fork" => format!(
             "{ns} has two first versions, both signed by the key its name comes from (that key \
-             stolen or misused){}: nothing of it is trusted here. Ask the person, through \
+             stolen or misused){}: the one offered isn't followed. Ask the person, through \
              someone you both trust, which is theirs",
             w.paren("error")
         ),
@@ -906,13 +918,6 @@ fn detail_phrase(w: &W<'_>) -> Option<String> {
             format!("nothing answered for the newest version{}", w.error())
         }
         "refresh-failed" => format!("the check failed{}", w.error()),
-        "refresh-genesis-fork" => format!(
-            "the first version of {ns} taken from an introduction is not the one its own devices \
-             serve: two lines exist, so {ns} was dropped from this device{}{}. Ask the person, \
-             through someone you both trust, which line is theirs",
-            w.wrap("dropped", " (", ")"),
-            w.error()
-        ),
         "genesis-confirmed" => format!(
             "the first version of {ns} taken from an introduction is the one its own devices serve"
         ),
@@ -2831,12 +2836,15 @@ mod tests {
             TrustEvent::ContextForgotten {
                 namespace: "/home/bob".into(),
                 cause: "forgotten".into(),
-                code: None,
             },
             TrustEvent::ContextForgotten {
                 namespace: "/home/bob".into(),
-                cause: "genesis-fork".into(),
-                code: Some("genesis-fork".into()),
+                cause: "replaced".into(),
+            },
+            TrustEvent::OtherLine {
+                namespace: "/home/bob".into(),
+                held: 2,
+                offered: 68,
             },
             TrustEvent::KitLineDiverged {
                 namespace: "/home/bob".into(),
