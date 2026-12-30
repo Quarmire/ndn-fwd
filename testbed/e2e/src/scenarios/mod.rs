@@ -70,6 +70,7 @@ pub const ALL: &[&str] = &[
     "channels",
     "joined",
     "kept",
+    "kept-recovery",
     "key-custody",
 ];
 
@@ -103,6 +104,7 @@ pub fn run(name: &str, sc: &mut Scenario) -> Result<(), Abort> {
         "channels" => channels::run(sc),
         "joined" => joined::run(sc),
         "kept" => kept::run(sc),
+        "kept-recovery" => kept::run_recovery(sc),
         "key-custody" => key_custody::run(sc),
         other => unreachable!("unknown scenario {other}"),
     }

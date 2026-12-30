@@ -44,6 +44,8 @@ const RELAY_HOST: u8 = 4;
 const COMES: Duration = Duration::from_secs(60);
 /// One answer of an app.
 const ANSWERS: Duration = Duration::from_secs(120);
+/// What `service-peer` seals its people's root with.
+const SECRET: &str = "attach-peer";
 /// How many values da2 and da3 take.
 const EACH: usize = 1_000;
 const MANY: usize = 10_000;
@@ -72,6 +74,12 @@ impl Home {
         let run = root.join("run");
         fs::create_dir_all(&run).map_err(failed)?;
         fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).map_err(failed)?;
+        for (kind, secret) in [("root", SECRET), ("kit", KIT_PASS)] {
+            let file = root.join("secret").join(kind);
+            fs::create_dir_all(root.join("secret")).map_err(failed)?;
+            fs::write(&file, secret).map_err(failed)?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).map_err(failed)?;
+        }
         let nat = cx.w.nat.as_ref().ok_or("no network namespaces")?;
         let roamer = nat.roamer(k);
         Ok(Home {
@@ -101,6 +109,49 @@ impl Home {
                 std::env::var("NDN_E2E_LOG").unwrap_or_else(|_| "warn".into()),
             ),
         ]
+    }
+
+    /// `ndn-agent <words>` on this computer.
+    fn agent(&self, words: &[&str]) -> Op {
+        let secrets = |kind: &str| {
+            let file = self.root.join("secret").join(kind).display().to_string();
+            [format!("--{kind}-secret-file"), file]
+        };
+        let op = Op::new("ndn-agent", self.root.join("bin/ndn-agent"))
+            .in_netns(self.netns.clone())
+            .args(["--dir".to_owned(), self.dir(), "--yes".to_owned()])
+            .args(secrets("root"))
+            .args(if words.contains(&"--kit") || words[0] == "kit" {
+                secrets("kit").to_vec()
+            } else {
+                Vec::new()
+            })
+            .args(words.iter().copied());
+        (self.env().into_iter()).fold(op, |op, (k, v)| op.env(k, v))
+    }
+
+    /// The person's trust context as this computer has it.
+    fn newest(&self) -> Option<Vec<u8>> {
+        let person = self.person.parse().ok()?;
+        let pib = Path::new(&self.dir()).join("pib");
+        fs::read(ndn_cert::context_file_path(&pib, &person)).ok()
+    }
+
+    /// Every program on this computer ends at once.
+    fn off(&self) {
+        for pid in self.running(None) {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        }
+    }
+
+    /// `ndn-agent <words>`, running beside the scenario.
+    fn spawn(&self, cx: &mut Cx<'_>, words: &[&str]) -> StepResult<App> {
+        cx.note(&format!(
+            "$ ndn-agent {} &  (on {}'s)",
+            words.join(" "),
+            self.node
+        ));
+        self.started(self.agent(words).command())
     }
 
     /// An app on this computer that isn't connected yet.
@@ -248,6 +299,16 @@ impl App {
                 return done(self.node, line, &answer);
             }
             thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// The rest of the first line it prints that begins with `what`.
+    fn says(&mut self, what: &str) -> StepResult<String> {
+        loop {
+            let line = self.answer(what, COMES)?;
+            if let Some(rest) = line.strip_prefix(what) {
+                return Ok(rest.trim().to_owned());
+            }
         }
     }
 
@@ -443,16 +504,14 @@ fn follows(cx: &mut Cx<'_>, home: &Home, collection: &str, from: &mut App) -> St
     Ok(service)
 }
 
-pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
-    if !computers(sc, 4)? {
-        return Ok(());
-    }
+/// An open relay that is nobody's of the people here: its key.
+fn open_relay(sc: &mut Scenario) -> Result<String, Abort> {
     let relay = NodeCfg {
         quic_listen: true,
         ..Default::default()
     };
     sc.world.add("relay", RELAY_HOST, relay);
-    let relay_key = sc.step("an open community relay starts", |cx| {
+    sc.step("an open community relay starts", |cx| {
         cx.concept("open community relay");
         let root = init_root(cx, "relay", RELAY, "relay", Enrolment::NewDefault)?;
         let relay = cx.w.node_mut("relay");
@@ -463,7 +522,151 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         cx.start("relay")?;
         let key = link_list(cx, "relay")?.key;
         key.ok_or_else(|| "the relay's link list shows no key".to_owned())
-    })?;
+    })
+}
+
+/// The person of `home` uses the relay with this key too, from the next start of what runs there.
+fn uses_relay(home: &Home, key: &str) -> StepResult<()> {
+    let endpoint = format!("{}:{QUIC_PORT}", addr(RELAY_HOST));
+    // `ndn-agent relay add` advertises a Hub of the person's own; this relay is a stranger's.
+    let file = Path::new(&home.dir()).join("person.toml");
+    let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+    let had = fs::read_to_string(&file).map_err(failed)?;
+    let relay = format!("\n[[links.relays]]\nendpoint = \"{endpoint}\"\nkey = \"{key}\"\n");
+    fs::write(&file, had + &relay).map_err(failed)
+}
+
+/// Where the Hub takes links.
+const HUB_PORT: u16 = 6363;
+
+/// `device` runs `ndn-agent pair <code> <how>`, and the person lets it in on `first`, as they do by hand.
+fn pair_by_hand(
+    cx: &mut Cx<'_>,
+    first: &Home,
+    device: &Home,
+    hub: bool,
+    how: &[&str],
+) -> StepResult<()> {
+    let make = ["pair", "--code-to-stdout", "--node"];
+    let mut pairing = first.spawn(cx, &make[..2 + usize::from(hub)])?;
+    let code = pairing.says("code ")?;
+    let words: Vec<&str> = ["pair"]
+        .into_iter()
+        .chain(code.split_whitespace())
+        .collect();
+    let mut joiner = device.spawn(cx, &[&words, how].concat())?;
+    let digits = joiner.says("digits ")?;
+    let digits: String = digits.split_whitespace().take(2).collect();
+    cx.ok(first.agent(&["approve", &digits]), "letting it in")?;
+    joiner.says("paired ")?;
+    wait_for(cx, "the command ends", COMES, |_| {
+        let ended = joiner.child.try_wait().map_err(|e| e.to_string())?;
+        Ok(ended.is_some())
+    })
+    .map(|_| ())
+}
+
+/// kept-recovery (da10): Ann's desk, her master device, is destroyed. She recovers with her kit on
+/// an empty computer while her laptop is off. Her Hub and then the laptop are paired with it again,
+/// each by a code, and what she shared goes on through the laptop, for her and for Bob, who joined
+/// by the laptop's code and so knows where it answers.
+pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
+    if !computers(sc, 4)? {
+        return Ok(());
+    }
+    let (desk, laptop, hub, mut his, trip) = sc.step(
+        "Ann has a desk, a Hub and a laptop, and makes a kit; Bob joins the laptop's collection, \
+         and the desk has it too",
+        |cx| {
+            cx.concept("a kit on a file");
+            let (desk, bob) = (person(cx, "ann", 1)?, person(cx, "bob", 3)?);
+            let mut hub = Home::new(cx, "hub", 4)?;
+            hub.person.clone_from(&desk.person);
+            let _open = desk.connected(cx, "identity")?;
+            let listen = format!("0.0.0.0:{HUB_PORT}");
+            let how = [
+                "--device",
+                "box",
+                "--key-store",
+                "file",
+                "--listen",
+                &listen,
+            ];
+            pair_by_hand(cx, &desk, &hub, true, &how)?;
+            let on = hub.connected(cx, "hub")?;
+            let laptop = paired(cx, &desk, "laptop", 2)?;
+            let (mut hers, mut his) = (laptop.app(cx, "notes")?, bob.app(cx, "notes")?);
+            let trip = hers.at_last(cx, "app-make shared")?;
+            let code = hers.at_last(cx, &format!("app-invite {trip}"))?;
+            his.at_last(cx, &format!("app-join {code}"))?;
+            hers.at_last(cx, &format!("app-put {trip} /laptop before"))?;
+            his.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            let mut desks = desk.app(cx, "notes")?;
+            desks.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            desks.at_last(cx, &format!("app-put {trip} /ann before"))?;
+            his.until(cx, &format!("app-read {trip} /ann"), "before")?;
+            hers.until(cx, &format!("app-read {trip} /ann"), "before")?;
+            let kit = cx.w.dir.join("kit").display().to_string();
+            cx.ok(
+                desk.agent(&["kit", "create", "file", &kit]),
+                "making the kit",
+            )?;
+            // Else what is left of her devices knows less than the kit, and nothing is recovered.
+            wait_for(cx, "her Hub and her laptop know of the kit", COMES, |_| {
+                Ok([&hub, &laptop].iter().all(|h| h.newest() == desk.newest()))
+            })?;
+            Ok((desk, laptop, (hub, on), his, trip))
+        },
+    )?;
+    let new = sc.step(
+        "Ann's laptop is off and her desk destroyed; she recovers with the kit on an empty computer",
+        |cx| {
+            cx.concept("recovering on an empty computer");
+            laptop.off();
+            desk.off();
+            fs::remove_dir_all(&desk.root).map_err(|e| format!("destroying the desk: {e}"))?;
+            let mut new = Home::new(cx, "ann2", 1)?;
+            new.person = desk.person.clone();
+            let kit = cx.w.dir.join("kit").display().to_string();
+            let words = ["recover", "--kit", &kit, "--namespace", &desk.person];
+            let how = ["--device", "ann2", "--root-store", "sealed-file"];
+            let op = new.agent(&[&words[..], &how, &["--key-store", "file"]].concat());
+            cx.ok(op, "recovering")?;
+            Ok(new)
+        },
+    )?;
+    let _on = sc.step(
+        "she pairs her Hub again, and the laptop once it is on, each by a code",
+        |cx| {
+            cx.concept("pairing again after a recovery");
+            let on = new.connected(cx, "identity")?;
+            pair_by_hand(cx, &new, &hub.0, true, &[])?;
+            let laptop_on = laptop.connected(cx, "identity")?;
+            pair_by_hand(cx, &new, &laptop, false, &[])?;
+            Ok((on, laptop_on))
+        },
+    )?;
+    sc.step(
+        "Bob reads what she writes on the laptop, and she what he writes; what the lost desk wrote \
+         stands with both",
+        |cx| {
+            cx.concept("what is shared goes on through another device");
+            let mut hers = laptop.app(cx, "notes")?;
+            hers.until(cx, &format!("app-read {trip} /ann"), "before")?;
+            hers.at_last(cx, &format!("app-put {trip} /laptop after"))?;
+            his.until(cx, &format!("app-read {trip} /laptop"), "after")?;
+            his.until(cx, &format!("app-read {trip} /ann"), "before")?;
+            his.at_last(cx, &format!("app-put {trip} /bob after"))?;
+            hers.until(cx, &format!("app-read {trip} /bob"), "after")
+        },
+    )
+}
+
+pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
+    if !computers(sc, 4)? {
+        return Ok(());
+    }
+    let relay_key = open_relay(sc)?;
 
     let (ann, laptop, bob, carol) = sc.step(
         "Ann, Bob and Carol are made, and Ann's laptop is paired with her desk over the network; \
@@ -472,16 +675,8 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             cx.concept("a person made by their first app");
             let ann = person(cx, "ann", 1)?;
             let (bob, carol) = (person(cx, "bob", 3)?, person(cx, "carol", 4)?);
-            let endpoint = format!("{}:{QUIC_PORT}", addr(RELAY_HOST));
-            // `ndn-agent relay add` advertises a Hub of the person's own; this relay is a stranger's.
             for home in [&ann, &carol] {
-                let file = Path::new(&home.dir()).join("person.toml");
-                let failed = |e: std::io::Error| format!("{}: {e}", file.display());
-                let had = fs::read_to_string(&file).map_err(failed)?;
-                let relay = format!(
-                    "\n[[links.relays]]\nendpoint = \"{endpoint}\"\nkey = \"{relay_key}\"\n"
-                );
-                fs::write(&file, had + &relay).map_err(failed)?;
+                uses_relay(home, &relay_key)?;
             }
             let laptop = paired(cx, &ann, "laptop", 2)?;
             Ok((ann, laptop, bob, carol))
