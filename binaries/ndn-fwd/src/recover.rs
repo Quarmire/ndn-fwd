@@ -784,6 +784,13 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     for dropped in &v.dropped_cuts {
         println!("dropped_cut    = {}: {}", dropped.key, dropped.reason);
     }
+    for name in &v.not_carried {
+        println!(
+            "not_carried    = v{} revoked {name}, which would end the new keys too: somebody else \
+             made it, with the lost root",
+            recovered.previous_version
+        );
+    }
     match recertified {
         Some(Ok(done)) => print_recertified(&done, &pib_abs, "the new CA"),
         Some(Err(e)) => println!(

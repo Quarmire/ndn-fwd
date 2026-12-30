@@ -972,6 +972,7 @@ impl App {
                 settings,
                 cut_keys,
                 dropped_cuts,
+                not_carried,
             } => {
                 let mut lines = vec![
                     format!("This device is now the main device of {namespace}, as {identity}."),
@@ -1014,6 +1015,11 @@ impl App {
                     )),
                 }
                 lines.push(authority(&namespace, &identity));
+                for name in &not_carried {
+                    lines.push(format!(
+                        "Left out that {name} is removed, which would end the new keys too: somebody else had the lost main key and wrote it."
+                    ));
+                }
                 for dropped in &dropped_cuts {
                     lines.push(format!(
                         "Dropped a list of packets to keep that the old version held: {dropped}."

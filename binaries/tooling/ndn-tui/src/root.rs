@@ -296,6 +296,8 @@ pub enum RootDone {
         /// (`<key>: <why>`): planted by whoever held the old main device, or
         /// naming packets outside their key's log.
         dropped_cuts: Vec<String>,
+        /// The revocations of the old version that would end the new keys.
+        not_carried: Vec<String>,
     },
     Revoked {
         namespace: String,
@@ -538,6 +540,7 @@ pub async fn run(
                     .iter()
                     .map(|d| format!("{}: {}", d.key, d.reason))
                     .collect(),
+                not_carried: r.version.not_carried.iter().map(Name::to_string).collect(),
             }
         }
         RootOp::Revoke {
