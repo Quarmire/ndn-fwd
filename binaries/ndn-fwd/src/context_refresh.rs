@@ -32,7 +32,9 @@ pub(crate) async fn apply_update(
     ndn_namespace::keep::apply_update(&admin.ns, wire).await
 }
 
-/// Check every held context every `period_secs` (0: never), and that this
+/// Check every held context every `period_secs` (0: never), whether a
+/// recovery certified this device's key again
+/// ([`ndn_namespace::renewal::certified_again`]), and that this
 /// device holds each namespace's current person encryption key
 /// ([`ndn_namespace::enc_device::ensure_current`]), until `cancel`.
 pub(crate) fn spawn_periodic(
@@ -54,6 +56,7 @@ pub(crate) fn spawn_periodic(
     ndn_namespace::refresh::spawn_periodic(Arc::clone(&admin.ns), period, cancel.clone(), tasks);
     tasks.spawn(async move {
         loop {
+            certified_again(&admin).await;
             for (namespace, refused) in ndn_namespace::enc_device::ensure_current(&admin.ns).await {
                 tracing::warn!(
                     target: "security",
@@ -68,6 +71,15 @@ pub(crate) fn spawn_periodic(
             }
         }
     });
+}
+
+/// Take what a recovery certified again of this device's keys; it is asked for only where one
+/// ended a certificate.
+pub(crate) async fn certified_again(admin: &TrustAdmin) {
+    let asked = ndn_namespace::renewal::certified_again(&admin.ns, admin.vault.as_ref());
+    if let Err(refused) = asked.await {
+        tracing::warn!(target: "security", "no certificate taken after a recovery: {refused}");
+    }
 }
 
 #[cfg(test)]

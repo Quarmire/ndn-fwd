@@ -15,8 +15,10 @@ use tokio_util::sync::CancellationToken;
 use crate::context_adopt::TrustAdmin;
 
 /// `security/renew`: renew every certificate a namespace CA issued to this
-/// node's keys now, whatever their remaining validity.
+/// node's keys now, whatever their remaining validity; one that a recovery
+/// ended is asked for first at who made it anew.
 pub(crate) async fn renew_now(admin: &TrustAdmin) -> Result<Vec<RenewalInfo>, TrustRefusal> {
+    crate::context_refresh::certified_again(admin).await;
     ndn_namespace::renewal::renew_now(&admin.ns, admin.vault.as_ref()).await
 }
 

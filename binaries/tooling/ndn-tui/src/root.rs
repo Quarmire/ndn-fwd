@@ -13,9 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use ndn_cert::report::{TrustRefusal, code};
-use ndn_cert::{
-    CutFile, GivenCut, KitFormat, OldRoot, PolicyInput, RootSecret, RootStoreKind, YubikeyKit,
-};
+use ndn_cert::{CutFile, GivenCut, KitFormat, PolicyInput, RootSecret, RootStoreKind, YubikeyKit};
 use ndn_config::ForwarderConfig;
 use ndn_namespace::admin::{HandedOver, NotTaken};
 use ndn_namespace::root::daemon::MgmtDevice;
@@ -120,9 +118,6 @@ pub enum RootOp {
         namespace: Option<Name>,
         kit: KitSpecArg,
         device: String,
-        /// The old main device may be in someone else's hands: its keys
-        /// are revoked (else they stay trusted).
-        compromised: bool,
         /// Nothing answers: the person vouches that no newer version than
         /// the one held exists.
         from_held: bool,
@@ -281,7 +276,6 @@ pub enum RootDone {
         /// Where the version recovered from came from (a node answered, the
         /// person vouched, or the kit's own copy).
         source: recover::NewestSource,
-        compromised: bool,
         identity: String,
         fingerprint: String,
         /// Keys the recovery revoked.
@@ -475,7 +469,6 @@ pub async fn run(
             namespace,
             kit,
             device: name,
-            compromised,
             from_held,
             kit_copy,
             store,
@@ -486,14 +479,10 @@ pub async fn run(
                     kit: kit.spec(),
                     namespace,
                     device: name,
-                    old_root: if compromised {
-                        OldRoot::Compromised
-                    } else {
-                        OldRoot::Destroyed
-                    },
                     kept_kits: Vec::new(),
                     cuts: Vec::new(),
                     lost: None,
+                    in_hand: Vec::new(),
                     // The device's routes, and a file kit's own Endpoints.
                     from: match from_held || kit_copy.is_some() {
                         true => recover::RecoverFrom::NetworkElseKit {
@@ -521,24 +510,17 @@ pub async fn run(
             .await?;
             let r = &done.recovered;
             let ctx = &r.version.bump.context;
-            // What the recovery took the old root to be: a jump or the kit's
-            // own copy makes it compromised whatever was asked.
-            let compromised = done.old_root == OldRoot::Compromised;
-            let cut_keys = match compromised {
-                true => ctx
-                    .revocation_cuts()
-                    .iter()
-                    .filter(|c| ctx.revocations().contains(c.key()))
-                    .map(|c| c.key().to_string())
-                    .collect(),
-                false => Vec::new(),
-            };
+            let cut_keys = ctx
+                .revocation_cuts()
+                .iter()
+                .filter(|c| ctx.revocations().contains(c.key()))
+                .map(|c| c.key().to_string())
+                .collect();
             RootDone::Recovered {
                 namespace: done.namespace.to_string(),
                 previous: r.previous_version,
                 version: r.root_version.context.version(),
                 source: done.source.clone(),
-                compromised,
                 identity: r.device_identity.to_string(),
                 fingerprint: hex(&done.anchor_fingerprint),
                 revoked: done.revoked.len(),

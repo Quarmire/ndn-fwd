@@ -83,7 +83,7 @@
 //!   device the root device with one ([`crate::recover`]; `--cut` files are
 //!   bounded by `--lost` as for `revoke`), and `recertify` certifies again,
 //!   once the operator confirmed the cuts shown (`--yes`), a key revoked
-//!   with a cut whose certificate a compromised recovery did not hold.
+//!   with a cut whose certificate a recovery did not hold.
 
 use std::path::PathBuf;
 
@@ -154,7 +154,6 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--format",
     "--out",
     "--kit",
-    "--old-root",
     "--kit-passphrase-file",
     "--kit-pin-file",
     "--words-file",
@@ -164,6 +163,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--keep-kit",
     "--cut",
     "--lost",
+    "--in-hand",
     "--recertify-cuts",
     "--from",
     "--endpoint",
@@ -529,7 +529,6 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
         None,
         ArgSpec {
             values: &[
-                "--old-root",
                 "--kit",
                 "--namespace",
                 "--device",
@@ -551,12 +550,13 @@ const ARG_SPECS: &[(&str, Option<&str>, ArgSpec)] = &[
                 "--keep-kit",
                 "--cut",
                 "--lost",
+                "--in-hand",
                 "--recertify-cuts",
                 "--from",
                 "--endpoint",
                 "--kit-copy",
             ],
-            repeatable: &["--keep-kit", "--cut", "--endpoint"],
+            repeatable: &["--keep-kit", "--cut", "--in-hand", "--endpoint"],
             switches: &["--from-held", "--replace-slot"],
             positionals: 0,
         },
@@ -1595,8 +1595,6 @@ mod tests {
         .expect("a subcommand word and its flags");
         check(&[
             "recover",
-            "--old-root",
-            "destroyed",
             "--kit",
             "words",
             "--keep-kit",
@@ -1605,16 +1603,8 @@ mod tests {
             "/b",
         ])
         .expect("a repeatable flag");
-        check(&[
-            "recover",
-            "--old-root",
-            "destroyed",
-            "--kit",
-            "kit.ndnkit",
-            "--kit-copy",
-            "4",
-        ])
-        .expect("the kit's copy said yes to");
+        check(&["recover", "--kit", "kit.ndnkit", "--kit-copy", "4"])
+            .expect("the kit's copy said yes to");
         for refused in [
             &[
                 "init",
@@ -1623,14 +1613,7 @@ mod tests {
                 "--root-store=sealed-file",
             ][..],
             &["init", "--namespace=/home/bob"],
-            &[
-                "recover",
-                "--old-root",
-                "destroyed",
-                "--kit",
-                "words",
-                "--from-hold",
-            ],
+            &["recover", "--kit", "words", "--from-hold"],
             &["revoke", "/a", "/b"],
             &["adopt", "ndn-trust://anchor/x", "--pib", "--force"],
             &["renew", "-c"],

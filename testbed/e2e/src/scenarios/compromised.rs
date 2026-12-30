@@ -181,7 +181,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         cx.enc_listed("root", NS).map(|(key, _)| key)
     })?;
     let (new_root, new_enc) = sc.step(
-        "the relay recovers with kit 1: --old-root compromised (the old root still answers); \
+        "the relay recovers with kit 1 (the old root still answers); \
          the recovery version rotates the encryption key and revokes the old one",
         |cx| {
             cx.concept("root device compromised (keeps running)");
@@ -191,8 +191,6 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 .arg("--kit")
                 .arg(kit_a.display().to_string())
                 .args([
-                    "--old-root",
-                    "compromised",
                     "--namespace",
                     NS,
                     "--root-store",

@@ -96,15 +96,7 @@ fn recover_refused(cx: &mut Cx<'_>, kit: &str, env: (&str, String)) -> StepResul
     let before = snapshot(&pib.join("contexts"));
     let op = cx
         .tool("ndn-fwd")
-        .args([
-            "recover",
-            "--kit",
-            kit,
-            "--old-root",
-            "destroyed",
-            "--namespace",
-            NS,
-        ])
+        .args(["recover", "--kit", kit, "--namespace", NS])
         .args(["--root-store", "sealed-file", "--device", "phone", "-c"])
         .arg(cx.w.node("phone").cfg_arg())
         .env(env.0, env.1)

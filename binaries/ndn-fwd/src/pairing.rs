@@ -76,6 +76,10 @@ impl ndn_link::PairingCodes for OpenCodes {
         self.0.iter().any(|p| p.code_open_for(ns))
     }
 
+    fn asks_again_for(&self, ns: &Name) -> bool {
+        self.0.iter().any(|p| p.asks_again_for(ns))
+    }
+
     fn lists_hint(&self, name: &Name) -> bool {
         self.0.iter().any(|p| p.lists_hint(name))
     }

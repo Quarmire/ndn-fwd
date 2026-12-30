@@ -22,7 +22,7 @@
 //!    hashes — no fingerprint is given anywhere — then reaches v2 from it;
 //! 3. alice makes a file recovery kit (v3), which spare and bob follow;
 //!    alice's root device is then held by someone else: spare recovers with
-//!    the kit (`--old-root compromised`: v4 by the kit, v5 by spare's new
+//!    the kit (v4 by the kit, v5 by spare's new
 //!    root) and becomes the root device; bob follows to v5 by refresh, under
 //!    the same name;
 //! 4. alice's device (spare, `ndn-heap`, signing as its new identity) creates
@@ -276,7 +276,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
 
     let recovered = sc.step(
         "alice's root device is held by someone else: spare recovers her namespace with the kit \
-         (--old-root compromised; the old root keeps running) and becomes its root device",
+         (the old root keeps running) and becomes its root device",
         |cx| {
             cx.concept("root device compromised (keeps running)");
             let op = cx
@@ -284,7 +284,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 .arg("recover")
                 .arg("--kit")
                 .arg(kit.display().to_string())
-                .args(["--old-root", "compromised", "--namespace"])
+                .args(["--namespace"])
                 .arg(&alice.ns)
                 .args(["--root-store", "sealed-file", "--device", "laptop", "-c"])
                 .arg(cx.w.node("spare").cfg_arg())

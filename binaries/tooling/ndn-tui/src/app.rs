@@ -299,17 +299,15 @@ pub struct RecoverForm {
     pub prefix: Input,
     /// This device's name in it.
     pub device: Input,
-    /// The old main device may be in someone else's hands.
-    pub compromised: bool,
     /// Where the new main key is kept ([`NEW_ROOT_STORES`]).
     pub store: usize,
-    /// 0 kit, 1 file, 2 prefix, 3 device, 4 old device, 5 store.
+    /// 0 kit, 1 file, 2 prefix, 3 device, 4 store.
     pub field: usize,
     pub problem: Option<String>,
 }
 
 impl RecoverForm {
-    const FIELDS: usize = 6;
+    const FIELDS: usize = 5;
 
     /// The operation the form asks for, or why it cannot go on yet.
     pub fn op(&self, from_held: bool) -> Result<RootOp, String> {
@@ -333,7 +331,6 @@ impl RecoverForm {
             namespace,
             kit,
             device,
-            compromised: self.compromised,
             from_held,
             kit_copy: None,
             store: NEW_ROOT_STORES[self.store],
@@ -966,7 +963,6 @@ impl App {
                 previous,
                 version,
                 source,
-                compromised,
                 identity,
                 fingerprint,
                 revoked,
@@ -979,16 +975,10 @@ impl App {
             } => {
                 let mut lines = vec![
                     format!("This device is now the main device of {namespace}, as {identity}."),
-                    if compromised {
-                        format!(
-                            "Version {version} replaces version {previous}: it revokes {revoked} key{} of the old main device and the kits not used, so devices certified through the old main device join again.",
-                            if revoked == 1 { "" } else { "s" }
-                        )
-                    } else {
-                        format!(
-                            "Version {version} replaces version {previous}: the old main device's certificates stay valid, so the other devices keep working."
-                        )
-                    },
+                    format!(
+                        "Version {version} replaces version {previous}: it revokes {revoked} key{} of the old main device and the kits not used, so devices certified through the old main device join again.",
+                        if revoked == 1 { "" } else { "s" }
+                    ),
                 ];
                 match &source {
                     NewestSource::Network {
@@ -1370,7 +1360,6 @@ impl App {
                         file: Input::default(),
                         prefix: Input { text: prefix },
                         device: Input { text: hostname() },
-                        compromised: false,
                         store: 0,
                         field: 0,
                         problem: None,
@@ -2200,10 +2189,9 @@ impl App {
                         }
                         (Some(Modal::Recover(form)), none())
                     }
-                    Key::Char('<') | Key::Char('>') if matches!(form.field, 0 | 4 | 5) => {
+                    Key::Char('<') | Key::Char('>') if matches!(form.field, 0 | 4) => {
                         match form.field {
                             0 => form.kit = step(form.kit, KIT_KINDS.len(), key),
-                            4 => form.compromised = !form.compromised,
                             _ => form.store = step(form.store, NEW_ROOT_STORES.len(), key),
                         }
                         (Some(Modal::Recover(form)), none())

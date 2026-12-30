@@ -553,7 +553,6 @@ const VALUE_FLAGS: &[&str] = &[
     "--namespace",
     "--device",
     "--root-store",
-    "--old-root",
     "--format",
     "--out",
     "--kit",
@@ -771,10 +770,6 @@ pub fn classify(op: &Op) -> (Vec<String>, Vec<String>) {
             }
             "--device" => add(&mut inputs, format!("device name ({v})")),
             "--root-store" => add(&mut inputs, format!("root store choice ({v})")),
-            "--old-root" => add(
-                &mut inputs,
-                format!("--old-root destroyed|compromised choice ({v})"),
-            ),
             "--format" => add(&mut inputs, format!("kit format choice ({v})")),
             "--out" => add(&mut inputs, "kit file location".into()),
             "--kit" if v != "words" => add(&mut inputs, "kit file".into()),

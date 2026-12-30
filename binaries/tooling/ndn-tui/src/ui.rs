@@ -1968,25 +1968,17 @@ fn draw_modal(f: &mut Frame, app: &App, modal: &Modal) {
                 format!("{}▏", form.device.text),
                 form.field == 3,
             ));
-            text.push(field(
-                "Old device",
-                format!(
-                    "‹ {} ›",
-                    if form.compromised {
-                        "may be in someone else's hands: its keys are revoked"
-                    } else {
-                        "lost or destroyed: what it certified stays valid"
-                    }
-                ),
-                form.field == 4,
-            ));
+            text.push(Line::from(Span::styled(
+                "  the old main device's keys are revoked: the other devices join again",
+                dim(),
+            )));
             text.push(field(
                 "New main key",
                 format!(
                     "‹ {} ›",
                     words::root_store(NEW_ROOT_STORES[form.store].as_str())
                 ),
-                form.field == 5,
+                form.field == 4,
             ));
             text.push(Line::from(""));
             text.push(Line::from(

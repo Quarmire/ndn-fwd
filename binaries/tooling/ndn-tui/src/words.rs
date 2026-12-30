@@ -1667,9 +1667,11 @@ fn root_phrase(w: &W<'_>) -> Option<String> {
             "this key storage holds a certificate authority of the trusted prefix already{}",
             w.paren("path")
         ),
-        "kept-kits-need-compromised" => {
-            "kits are kept only when the old main device is marked as compromised".to_owned()
-        }
+        "loss-time-missing" => "say when the computer was lost: only by that a device of yours can be told from one a thief made".to_owned(),
+        "device-not-offered" => format!(
+            "this computer has nothing of its own by which to tell {} from a device a thief made; recover without it, then let it in from here",
+            w.named("key", "that device")
+        ),
         "device-store-mismatch" => format!(
             "the running device holds {} of {ns}, but its key storage holds {}",
             w.version_or("version", "a version"),

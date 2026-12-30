@@ -191,7 +191,6 @@ pub(crate) fn loss_time(args: &[String], what: &str, command: &str) -> Result<u6
     if let Some(at) = given_loss_time(args, command)? {
         return Ok(at);
     }
-    let now = now_ms();
     if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
         anyhow::bail!(
             "{command} refused: a cut is checked against when {what} was lost, and there is no \
@@ -199,8 +198,17 @@ pub(crate) fn loss_time(args: &[String], what: &str, command: &str) -> Result<u6
              like `2h ago`, or `now`). Nothing was signed"
         );
     }
+    ask_loss_time(
+        &format!("The cut keeps only what {what} published before it was lost."),
+        command,
+    )
+}
+
+/// Ask on the terminal when it was lost, after saying `why`.
+pub(crate) fn ask_loss_time(why: &str, command: &str) -> Result<u64> {
+    let now = now_ms();
     loop {
-        eprintln!("The cut keeps only what {what} published before it was lost.");
+        eprintln!("{why}");
         eprint!("{LOSS_QUESTION} (e.g. 2026-11-04T10:00:00Z, 2h ago, now): ");
         let _ = std::io::Write::flush(&mut std::io::stderr());
         let mut answer = String::new();

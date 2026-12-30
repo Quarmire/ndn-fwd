@@ -19,7 +19,7 @@
 //!    the version held (the operator vouches that no newer one exists);
 //!    holding none, `--kit-copy <version>` recovers from a file kit's own
 //!    copy at exactly that version — the one the refusal named with the
-//!    date written in the file (compromised, keeping nothing). A version
+//!    date written in the file (keeping nothing). A version
 //!    that answers and is refused still stops it
 //!    ([`ndn_namespace::admin::newest_of`]). `--from held` refuses a device
 //!    holding none.
@@ -27,23 +27,31 @@
 //!    the version must verify under its own anchors), else nothing is
 //!    signed. A mistyped word list is refused by its checksum. A YubiKey
 //!    kit's token is selected with `--kit-yubikey-serial/--kit-yubikey-slot`.
-//! 3. **The new root device.** [`ndn_cert::recover_namespace_in_pib`]: a new
+//! 3. **The devices in the person's hand.** On a device that holds the
+//!    namespace, the daemon's own record ([`crate::first_seen`]) tells which of
+//!    the person's other devices it verified before the loss. With a terminal it
+//!    asks when the old root device was lost and which of them the person has in
+//!    their hand; none is chosen beforehand. Without one, `--in-hand <device>`
+//!    and `--lost <when>` say so; else none is. The new CA certifies those again
+//!    for the key they have: they need no invite
+//!    ([`ndn_namespace::root::in_hand`]).
+//! 4. **The new root device.** [`ndn_cert::recover_namespace_in_pib`]: a new
 //!    root in the root store the operator picks (as `init`; never on the
 //!    kit's token, nor over an occupied slot without `--replace-slot`), a
 //!    new CA key and admin identity with fresh key ids, version `N+1` signed
-//!    by the recovery key — the old root kept as an anchor with every
-//!    recovery kit (`--old-root destroyed`), or removed and revoked with the
-//!    old CA and admin keys and every recovery kit but the one used and
-//!    those named with `--keep-kit` (`--old-root compromised`: whoever held
-//!    the root could have added a kit) — and version `N+2`, the same content
+//!    by the recovery key — the old root removed and revoked with the old CA
+//!    and admin keys, every other device's, and every recovery kit but the
+//!    one used and those named with `--keep-kit` (whoever held the root
+//!    could have added a kit), whatever became of the old root device: a
+//!    broken one can't be told from a stolen one for certain — and version `N+2`, the same content
 //!    signed by the new root. Every anchor `N+1` keeps is printed. The roots
 //!    of other trusted prefixes this PIB holds stay beside the recovered one.
-//! 4. **Hand-over.** `N+1`, then `N+2`, go to the daemon
+//! 5. **Hand-over.** `N+1`, then `N+2`, go to the daemon
 //!    (`security/context-update`), which adopts each by the continuity rule,
 //!    stores and publishes it; every other node adopts them the same way at
 //!    its next refresh, one after the other (a node that missed `N+1`
 //!    follows the versions by name, `ndn_cert::follow_versions`). Only the
-//!    daemon's refusal of `N+1` removes what step 3 wrote; a request it does
+//!    daemon's refusal of `N+1` removes what step 4 wrote; a request it does
 //!    not answer in time is made again, and the answer says what became of
 //!    `N+1` ([`ndn_namespace::admin::hand_over`]). Once `N+2` is taken, the
 //!    newest version is signed by the new root, so the root's fingerprint is
@@ -54,8 +62,7 @@
 //! **Revocation cuts.** `N+1` and `N+2` carry every cut the held version
 //! holds, except orphan cuts and cuts naming packets outside their key's
 //! device log, which whoever held a compromised root could have planted:
-//! those are dropped and listed (`dropped_cut`). With `--old-root
-//! compromised`, `--cut <file>` (repeatable) adds the cut of a key the
+//! those are dropped and listed (`dropped_cut`). `--cut <file>` (repeatable) adds the cut of a key the
 //! recovery newly revokes (the old admin key, a kit not kept), beside its
 //! revocation: a cut file the device's data layer wrote, bounded at or
 //! before the time the old root device was lost (**"When did you lose
@@ -78,11 +85,13 @@
 
 use anyhow::{Context, Result, bail};
 use ndn_cert::report::{Detail, code};
-use ndn_cert::{CutKeyCertificates, GivenCut, OldRoot};
+use ndn_cert::{CutKeyCertificates, GivenCut};
 use ndn_namespace::admin::NotTaken;
 use ndn_namespace::hex;
 use ndn_namespace::root::RootError;
+use ndn_namespace::root::in_hand::{self, InHand};
 use ndn_namespace::root::recover::{self, AnchorKind, Recertify, RecoverRequest, RevokedKind};
+use ndn_namespace::root::revoke::format_when;
 use ndn_packet::{Data, Name};
 use ndn_security::{Certificate, RevocationCut};
 
@@ -90,13 +99,13 @@ use crate::context_adopt::namespace_words;
 use crate::onboard::{flag, flag_values, pib_dir, positionals};
 use crate::recovery_kit::kit_spec;
 use crate::revoke::{
-    cut_refused, cut_text, given_loss_time, loss_time, print_left_out, read_cut_file,
+    ask_loss_time, cut_refused, cut_text, given_loss_time, loss_time, print_left_out, read_cut_file,
 };
 use crate::root_host::{
-    Secrets, daemon, handed_text, namespace_arg, print_enc, print_keys_to_end, render,
+    Secrets, daemon, handed_text, namespace_arg, now_ms, print_enc, print_keys_to_end, render,
 };
 
-/// The question a compromised recovery asks once `N+1` is taken.
+/// The question a recovery asks once `N+1` is taken.
 const RECERTIFY_QUESTION: &str = "Certify these keys again with the new CA? [y/N]";
 
 /// The cuts re-certification considers, one line each, as the CLI shows
@@ -348,15 +357,156 @@ fn recover_from(
     })
 }
 
-pub(crate) async fn run(args: &[String]) -> Result<()> {
-    let old_root: OldRoot = match flag(args, &["--old-root"]) {
-        Some(choice) => choice.parse().map_err(|e: String| anyhow::anyhow!(e))?,
-        None => bail!(
-            "recover needs --old-root destroyed|compromised: say what happened to the lost root \
-             device. {}",
-            OldRoot::CHOICE
-        ),
+/// The namespace recovered, where the devices of it that this one knows can be asked for: `given`,
+/// else the only one held in the PIB. `None`: nothing is known of its devices here.
+fn held_namespace(pib_dir: &std::path::Path, given: Option<&Name>) -> Option<Name> {
+    use ndn_namespace::ContextStore as _;
+    let held = ndn_namespace::PibContextStore::new(pib_dir).stored_contexts();
+    let held = held.unwrap_or_default().into_iter();
+    let names = held.filter_map(|kept| Some(kept.read.ok()?.0.namespace().clone()));
+    let names: std::collections::BTreeSet<Name> = names.filter(|n| !n.is_empty()).collect();
+    match given {
+        Some(given) => names.contains(given).then(|| given.clone()),
+        None if names.len() == 1 => names.into_iter().next(),
+        None => None,
+    }
+}
+
+/// What the person calls a device: `phone (member)`.
+fn device_words(namespace: &Name, key: &Name) -> String {
+    match ndn_cert::roles::parse_device_key(namespace, key) {
+        Some(device) => format!("{} ({})", device.device, device.role),
+        None => key.to_string(),
+    }
+}
+
+/// When the old root device was lost, and the keys of the other devices the person has in their
+/// hand: `--in-hand`, else asked on the terminal, else none.
+async fn in_hand(
+    args: &[String],
+    daemon: &ndn_namespace::root::daemon::MgmtDevice,
+    pib_dir: &std::path::Path,
+    namespace: Option<&Name>,
+    lost: Option<u64>,
+) -> Result<(Option<u64>, Vec<Name>)> {
+    let named = flag_values(args, "--in-hand");
+    let Some(namespace) = held_namespace(pib_dir, namespace) else {
+        if !named.is_empty() {
+            bail!(
+                "recover refused: --in-hand: this device doesn't hold the namespace, so it knows \
+                 none of your devices. Recover without it, then let them in from here. Nothing was \
+                 signed"
+            );
+        }
+        return Ok((lost, Vec::new()));
     };
+    let offered = async |lost_at: u64| {
+        let offered = in_hand::offered(daemon, pib_dir, &namespace, lost_at).await;
+        offered.map_err(render)
+    };
+    if !named.is_empty() {
+        let Some(at) = lost else {
+            bail!(
+                "recover refused: --in-hand needs --lost <when>: only a device this one verified \
+                 before the loss is certified again. Nothing was signed"
+            );
+        };
+        return Ok((lost, chosen(&namespace, &offered(at).await?, &named)?));
+    }
+    let known = offered(lost.unwrap_or_else(now_ms)).await?;
+    if known.is_empty() {
+        eprintln!(
+            "# This device knows no other device of {namespace} for certain (its daemon keeps a \
+             record of what it verified itself, since the version of ndn-fwd that began it): each \
+             needs a new invite."
+        );
+        return Ok((lost, Vec::new()));
+    }
+    if !interactive() {
+        for device in &known {
+            eprintln!("# could be kept: {}", device_words(&namespace, &device.key));
+        }
+        eprintln!(
+            "# None is, since there is no terminal to ask which you have in your hand: say so with \
+             --in-hand <device>, and --lost <when>. Each needs a new invite else."
+        );
+        return Ok((lost, Vec::new()));
+    }
+    let (lost, known) = match lost {
+        Some(at) => (at, known),
+        None => {
+            let why = "Of your other devices, those you have in your hand can go on as they are, if \
+                       this one knew them before the loss.";
+            let at = ask_loss_time(why, "recover")?;
+            (at, offered(at).await?)
+        }
+    };
+    if known.is_empty() {
+        eprintln!("# This device knew none of them before that: each needs a new invite.");
+        return Ok((Some(lost), Vec::new()));
+    }
+    eprintln!("Which of these do you have in your hand right now?");
+    for (i, device) in known.iter().enumerate() {
+        eprintln!(
+            "  {}  {}, known here since {}",
+            i + 1,
+            device_words(&namespace, &device.key),
+            format_when(device.first_seen_ms)
+        );
+    }
+    eprintln!("Name only what you can see: a thief who has one of them stays in with it.");
+    loop {
+        eprint!("Their numbers (e.g. 1 3), or Enter for none: ");
+        let _ = std::io::Write::flush(&mut std::io::stderr());
+        let mut answer = String::new();
+        if std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut answer)? == 0 {
+            bail!("recover refused: no answer. Nothing was signed");
+        }
+        match numbered(&known, &answer) {
+            Some(keys) => return Ok((Some(lost), keys)),
+            None => eprintln!("Give numbers from 1 to {}.", known.len()),
+        }
+    }
+}
+
+/// The keys of `offered` by their numbers in `answer`, from 1.
+fn numbered(offered: &[InHand], answer: &str) -> Option<Vec<Name>> {
+    let words = answer.split([' ', ',', '\t', '\n', '\r']);
+    let words = words.filter(|w| !w.is_empty());
+    let mut keys = words
+        .map(|w| {
+            let at = w.parse::<usize>().ok()?.checked_sub(1)?;
+            Some(offered.get(at)?.key.clone())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    keys.sort();
+    keys.dedup();
+    Some(keys)
+}
+
+/// The keys of `offered` that `named` names, by the device's name or its key.
+fn chosen(namespace: &Name, offered: &[InHand], named: &[&str]) -> Result<Vec<Name>> {
+    named
+        .iter()
+        .map(|name| {
+            let is_it = |key: &Name| {
+                let device = ndn_cert::roles::parse_device_key(namespace, key);
+                key.to_string() == **name
+                    || device.is_some_and(|d| d.device.eq_ignore_ascii_case(name))
+            };
+            let found = offered.iter().find(|o| is_it(&o.key));
+            found.map(|o| o.key.clone()).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "recover refused: --in-hand {name}: this device didn't verify it before the \
+                     loss, or knows two of that name, so it can't be told from one a thief made. \
+                     Recover without it, then let it in from here. Nothing was signed"
+                )
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn run(args: &[String]) -> Result<()> {
     let kit = kit_spec(
         args,
         flag(args, &["--kit"]).context("recover needs --kit words|yubikey|<kit-file>")?,
@@ -410,19 +560,21 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     let from = recover_from(args, endpoints)?;
     let root = crate::root_key::root_store_choice(args)?;
     let daemon = daemon(args)?;
+    let lost = match cuts.first() {
+        Some(given) => Some(given.lost),
+        None => given_loss_time(args, "recover")?,
+    };
+    let (lost, in_hand) = in_hand(args, &daemon, &pib_dir, namespace.as_ref(), lost).await?;
     let done = recover::recover(
         RecoverRequest {
             pib_dir: pib_dir.clone(),
             kit,
             namespace,
             device,
-            old_root,
             kept_kits,
-            lost: match cuts.first() {
-                Some(given) => Some(given.lost),
-                None => given_loss_time(args, "recover")?,
-            },
+            lost,
             cuts,
+            in_hand,
             from,
             from_held,
             root,
@@ -450,13 +602,9 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         revoked,
         cuts: cut_files,
         recertified,
-        old_root: effective,
         enc,
         ..
     } = done;
-    // What the recovery took the old root to be: a jump or the kit's own
-    // copy makes it compromised whatever was asked.
-    let (asked, old_root) = (old_root, effective);
     let v = &recovered.version;
     let next = v.bump.context.version();
     let settled = recovered.root_version.context.version();
@@ -464,13 +612,6 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     println!("# ndn-fwd recover: this device is the root device of {namespace} now");
     println!("namespace      = {namespace}");
     println!("recovered_with = {} ({kit_format} kit)", v.recovery_key);
-    match old_root == asked {
-        true => println!("old_root       = {old_root}"),
-        false => println!(
-            "old_root       = {old_root} (asked {asked}: a version not known to be the newest \
-             may lack a revocation, so the old root and the kits not kept are revoked)"
-        ),
-    }
     let jumped = matches!(
         source,
         recover::NewestSource::Network {
@@ -584,9 +725,14 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             AnchorKind::NewRoot => "the new root",
             AnchorKind::KitUsed => "recovery kit, used here",
             AnchorKind::RecoveryKit => "recovery kit",
-            AnchorKind::OldRoot => "the old root; its certificates stay valid",
         };
         println!("anchor         = {key} ({what})");
+    }
+    for cert in &recovered.again {
+        println!(
+            "certified      = {} (in your hand: it goes on with its key, no invite)",
+            cert.name
+        );
     }
     for (key, kind) in &revoked {
         let what = match kind {
@@ -618,12 +764,12 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             render(e),
             pib_abs.display()
         ),
-        None if old_root == OldRoot::Compromised
-            && v.bump
-                .context
-                .revocation_cuts()
-                .iter()
-                .any(|c| v.bump.context.revocations().contains(c.key())) =>
+        None if v
+            .bump
+            .context
+            .revocation_cuts()
+            .iter()
+            .any(|c| v.bump.context.revocations().contains(c.key())) =>
         {
             println!(
                 "recertified    = not now (not confirmed): the packets the cuts above accept stop \
@@ -698,39 +844,26 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             );
         }
     }
-    match old_root {
-        OldRoot::Destroyed => {
-            println!("#");
-            println!(
-                "# The old root stays an anchor: devices keep their certificates and renew them"
-            );
-            println!("# with the new CA (`ndn-fwd renew`, or their renewal timer).");
-        }
-        OldRoot::Compromised => {
-            println!("#");
-            println!(
-                "# Revoked: the old root, CA and admin keys. Every device certificate the old CA"
-            );
-            println!(
-                "# issued stops validating once a node holds v{next}. Each such device enrolls"
-            );
-            println!("# again with a new invite from this device, once it holds v{next}:");
-            println!(
-                "#   here:   ndn-fwd-tokens new -c <config> --namespace {namespace} --role member"
-            );
-            println!("#   there:  ndn-fwd context refresh && ndn-fwd enroll <invite> --force");
-            println!("# (admins and relays: by device approval from this device).");
-            if v.root_device_keys_unrecorded {
-                println!(
-                    "# v{} recorded no root-device keys (a namespace made before they were): the CA",
-                    recovered.previous_version
-                );
-                println!(
-                    "# key init names was revoked; revoke the old root device's admin key too:"
-                );
-                println!("#   ndn-fwd revoke {namespace}/admin/<old-device>/KEY/device");
-            }
-        }
+    println!("#");
+    println!("# Revoked: the old root, CA and admin keys. Every device certificate the old CA");
+    println!("# issued stops validating once a node holds v{next}. Each such device enrolls");
+    println!("# again with a new invite from this device, once it holds v{next}:");
+    println!("#   here:   ndn-fwd-tokens new -c <config> --namespace {namespace} --role member");
+    println!("#   there:  ndn-fwd context refresh && ndn-fwd enroll <invite> --force");
+    println!("# (admins and relays: by device approval from this device).");
+    if !recovered.again.is_empty() {
+        println!(
+            "# Those certified above need none of it: each fetches its new certificate by itself"
+        );
+        println!("# (`ndn-fwd renew` at once), from this device once it is restarted.");
+    }
+    if v.root_device_keys_unrecorded {
+        println!(
+            "# v{} recorded no root-device keys (a namespace made before they were): the CA",
+            recovered.previous_version
+        );
+        println!("# key init names was revoked; revoke the old root device's admin key too:");
+        println!("#   ndn-fwd revoke {namespace}/admin/<old-device>/KEY/device");
     }
     println!("#");
     if !v.removed_kits.is_empty() {
@@ -768,7 +901,7 @@ fn read_certificate(path: &str) -> Result<Certificate> {
 /// again, by the namespace CA, each key the held version revokes with a cut
 /// naming its public key that the CA has not certified yet, from a
 /// certificate with exactly that public key given (or kept in the PIB) —
-/// what a compromised recovery listed as `not_recertified`. The cuts are
+/// what a recovery listed as `not_recertified`. The cuts are
 /// shown first and the operator confirms (`--yes` beforehand; without a
 /// terminal and without `--yes`, nothing is certified). Only certificates
 /// the operator holds are used, never ones fetched from the network:
@@ -837,6 +970,35 @@ mod tests {
 
     fn args(given: &[&str]) -> Vec<String> {
         given.iter().map(ToString::to_string).collect()
+    }
+
+    /// The devices in the person's hand, by number and by name; one not offered, and a number out
+    /// of the list, name nobody.
+    #[test]
+    fn the_devices_in_hand_are_those_named() {
+        let ns: Name = "/home/bob".parse().unwrap();
+        let known: Vec<InHand> = ["member/Phone/KEY/a", "node/hub/KEY/b"]
+            .iter()
+            .map(|at| InHand {
+                key: format!("/home/bob/{at}").parse().unwrap(),
+                public_key: Default::default(),
+                first_seen_ms: 1,
+                last_seen_ms: 1,
+            })
+            .collect();
+        let (phone, hub) = (known[0].key.clone(), known[1].key.clone());
+        assert_eq!(numbered(&known, "\n"), Some(Vec::new()));
+        assert_eq!(numbered(&known, "2\n"), Some(vec![hub.clone()]));
+        assert_eq!(numbered(&known, "2, 1 2").unwrap().len(), 2);
+        for wrong in ["0", "3", "phone", "1 x"] {
+            assert_eq!(numbered(&known, wrong), None, "{wrong}");
+        }
+        let by_key = hub.to_string();
+        assert_eq!(
+            chosen(&ns, &known, &["phone", &by_key]).unwrap(),
+            [phone, hub]
+        );
+        assert!(chosen(&ns, &known, &["tablet"]).is_err());
     }
 
     /// `--kit-copy <version>` is the person's yes to the kit's own copy at

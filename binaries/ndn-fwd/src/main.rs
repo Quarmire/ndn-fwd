@@ -53,6 +53,7 @@ mod context_sync;
 mod enroll;
 mod face_provision;
 mod face_setup;
+mod first_seen;
 mod host_helpers;
 mod installs;
 mod keeper;
@@ -474,8 +475,9 @@ USAGE:
                                           on the root device: a new version
                                           without that recovery anchor, revoking
                                           its key
-  ndn-fwd recover --kit words|yubikey|<kit-file> --old-root destroyed|compromised
+  ndn-fwd recover --kit words|yubikey|<kit-file>
                 [--keep-kit <recovery-key-name>]... [--cut <file>]... [--lost <when>]
+                [--in-hand <device>]...
                 [--recertify-cuts yes|no] [--namespace <ns>]
                 [--device <name>] [--words-file <path>]
                 [--kit-passphrase-file <path>] [--kit-pin-file <path>]
@@ -497,16 +499,18 @@ USAGE:
                                           on the kit's token), a new CA key and
                                           admin identity — with a version
                                           signed by the kit's recovery key,
-                                          handed to the daemon. destroyed: the
-                                          old root and every recovery kit stay
-                                          anchors, devices keep working and
-                                          renew with the new CA; compromised:
-                                          the old root, CA and admin keys are
-                                          revoked and devices enroll again, and
-                                          of the other recovery kits only those
+                                          handed to the daemon. The
+                                          old root, CA and admin keys are
+                                          revoked and devices enroll again,
+                                          except those you have in your hand:
+                                          it asks which of the devices it knew
+                                          before the loss (without a terminal:
+                                          --in-hand <device>, with --lost).
+                                          Of the other recovery kits only those
                                           named with --keep-kit stay (the rest
-                                          are revoked). --cut (compromised
-                                          only): the cut file of a key it
+                                          are revoked), whatever became of the
+                                          old root device. --cut: the
+                                          cut file of a key it
                                           revokes (the old admin key, a kit
                                           not kept), signed beside it; it must
                                           be bounded at or before the time the
@@ -531,7 +535,7 @@ USAGE:
                                           when nothing answers, recover from a
                                           file kit's own copy at that version
                                           (the refusal names it and its date;
-                                          compromised, keeping nothing)
+                                          keeping nothing)
   ndn-fwd recertify [<cert-file>]... [--yes] [--namespace <ns>] [--pib <dir>]
                 [-c <config>]
                                           on the root device: show the cuts the
@@ -543,7 +547,7 @@ USAGE:
                                           public key its cut names given here
                                           (its Data file) or kept in this PIB,
                                           so the packets its cut accepts keep
-                                          verifying after a compromised
+                                          verifying after a
                                           recovery; a cut naming no public key
                                           is never certified again
                                           (no_key_digest). The CA serves them
@@ -1264,6 +1268,9 @@ async fn main() -> Result<()> {
     //
     // Each CertFetcher dedups concurrent requests and backs off after a failure.
     ndn_app::install_engine_cert_fetcher(&engine, cancel.child_token());
+    if let Some(validator) = engine.validator() {
+        first_seen::attach(&validator, &pib_root(&fwd_config), &trust_keyring)?;
+    }
     if let Some(validator) = &localhop_validator {
         let fetcher =
             ndn_app::engine_cert_fetcher(&engine, validator.cert_cache_arc(), cancel.child_token());

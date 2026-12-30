@@ -1,5 +1,6 @@
 //! recovery-destroyed: the root device is lost for good; a replacement takes
-//! the namespace over with a recovery kit and nothing else.
+//! the namespace over with a recovery kit and nothing else. The phone, which the
+//! person has in their hand, goes on with the key it has.
 //!
 //! Topology: root (.1, listening for QUIC) ← relay (.2, becomes the root
 //! device) ← phone (.3) and fresh (.4, a device that joins after the
@@ -251,14 +252,16 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
                 "recover",
                 "--kit",
                 "words",
-                "--old-root",
-                "destroyed",
                 "--namespace",
                 NS,
                 "--root-store",
                 "sealed-file",
                 "--device",
                 "relay",
+                "--in-hand",
+                "phone",
+                "--lost",
+                "now",
                 "-c",
             ])
             .arg(cx.w.node("relay").cfg_arg())
@@ -282,14 +285,26 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
             Ok(())
         },
     )?;
+    sc.step(
+        "a device the relay never verified isn't certified again: refused, and nothing is signed",
+        |cx| {
+            let op = recover_op(cx, true).args(["--in-hand", "tablet"]);
+            cx.refused(op, "recover")?;
+            cx.expect_version("relay", NS, 3)
+        },
+    )?;
     let new_root = sc.step(
-        "the relay recovers with the words: --old-root destroyed --from-held; the recovery \
-         rotates the encryption key and the escrow opens the old one on the relay",
+        "the relay recovers with the words: --from-held, the phone in hand; the recovery \
+         certifies the phone's key again, rotates the encryption key and the escrow opens the old one on the relay",
         |cx| {
             let op = recover_op(cx, true);
             let out = cx.ok(op, "recover")?;
             cx.expect_version("relay", NS, 5)?;
             let info = root_info(&out)?;
+            let phone = key_of(&old_cert);
+            if !out.kv_all("certified").iter().any(|c| c.starts_with(&phone)) {
+                return Err(format!("{phone} was not certified again: {}", out.stdout));
+            }
             if info.fp == root.fp {
                 return Err("the namespace's fingerprint did not change".into());
             }
@@ -334,7 +349,7 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     )?;
     let new_invites = sc.step(
         "make invites at the new root's CA: they carry the new root's fingerprint",
-        |cx| mint(cx, "relay", NS, &new_root.fp, 2, Some("2h")),
+        |cx| mint(cx, "relay", NS, &new_root.fp, 1, Some("2h")),
     )?;
     sc.step(
         "the offline member comes back and catches up v3 -> v5 by itself",
@@ -344,46 +359,35 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     sc.step(
-        "its Data (old CA's certificate) still validates at the relay, cold cache",
+        "it fetches the certificate the new CA made for the key it has, with no invite, and what \
+         it signed before validates at the relay again",
         |cx| {
+            let since = std::time::Instant::now();
+            while !cert_issuers(&cx.w.node("phone").pib()).contains(&new_root.ca_key) {
+                if since.elapsed() > SHORT {
+                    return Err(format!(
+                        "no certificate in phone's PIB issued by the new CA key {}",
+                        new_root.ca_key
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let key = key_of(&old_cert);
+            let certs = cx.certs("phone");
+            if let Some(other) = certs.iter().find(|c| !c.starts_with(&key)) {
+                return Err(format!(
+                    "the phone has a certificate of another key: {other}"
+                ));
+            }
             cx.publish("phone", &n("/member/phone/doc1"), &doc1, None, None)?;
             cx.fetch_ok("relay", &n("/member/phone/doc1"), &doc1)
         },
     )?;
-    sc.step("phone renews at the new CA", |cx| {
-        let pib = cx.w.node("phone").pib();
-        let before = cx.certs("phone");
-        let issuers_before = cert_issuers(&pib);
-        if issuers_before.contains(&new_root.ca_key) {
-            return Err("phone already holds a certificate of the new CA".into());
-        }
-        let op = cx
-            .tool("ndn-fwd")
-            .arg("renew")
-            .arg("-c")
-            .arg(cx.w.node("phone").cfg_arg());
-        cx.ok(op, "renew")?;
-        let renewed = new_cert(cx, "phone", &before)?;
-        if renewed == old_cert {
-            return Err("renewal returned the old certificate".into());
-        }
-        let issuers = cert_issuers(&pib);
-        if !issuers.contains(&new_root.ca_key) {
-            return Err(format!(
-                "no certificate in phone's PIB issued by the new CA key {}: issuers {issuers:?}",
-                new_root.ca_key
-            ));
-        }
-        Ok(())
-    })?;
     let doc2 = content(7_000, 12);
-    sc.step(
-        "Data signed after the renewal validates at the relay",
-        |cx| {
-            cx.publish("phone", &n("/member/phone/doc2"), &doc2, None, None)?;
-            cx.fetch_ok("relay", &n("/member/phone/doc2"), &doc2)
-        },
-    )?;
+    sc.step("Data signed after it validates at the relay", |cx| {
+        cx.publish("phone", &n("/member/phone/doc2"), &doc2, None, None)?;
+        cx.fetch_ok("relay", &n("/member/phone/doc2"), &doc2)
+    })?;
     sc.step("a fresh device is refused the old root's link", |cx| {
         cx.start("fresh")?;
         let op = cx
@@ -442,4 +446,9 @@ pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
         },
     )?;
     Ok(())
+}
+
+/// The key of the NDNCERT certificate `cert`.
+fn key_of(cert: &str) -> String {
+    cert.split("/NDNCERT/").next().unwrap_or(cert).to_owned()
 }
