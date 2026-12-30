@@ -407,6 +407,12 @@ pub fn secret_prompt(request: &SecretRequest) -> String {
                 VersionChange::DataRequiresCut { namespace } => {
                     format!("setting which roles of {namespace} need a cut for their data")
                 }
+                VersionChange::StoodBefore { namespace } => {
+                    format!(
+                        "letting more of what removed devices of {namespace} made before they \
+                         were lost count again"
+                    )
+                }
             };
             if ending.is_empty() {
                 format!("to sign a new version {change}")
@@ -1225,6 +1231,12 @@ fn data_phrase(w: &W<'_>) -> Option<String> {
              device",
             w.or("signer", "a trusted key"),
             w.wrap("namespace", ", vouched for by ", "")
+        ),
+        "data-packet-only" => format!(
+            "signed by {} before that device was lost: this one still counts{}, though the key \
+             is revoked and nothing new it signs does",
+            w.or("signer", "a removed device"),
+            w.wrap("namespace", " for ", "")
         ),
         "data-digest-only" => {
             "intact (it carries a matching digest), but no signer vouches for it".to_owned()
@@ -3097,6 +3109,12 @@ mod tests {
             },
             SecretPurpose::SignVersion {
                 change: VersionChange::DataRequiresCut {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::StoodBefore {
                     namespace: name("/home/bob"),
                 },
                 ending: Vec::new(),

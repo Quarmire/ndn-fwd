@@ -65,6 +65,12 @@ fn purpose_text(purpose: &SecretPurpose) -> String {
                 VersionChange::DataRequiresCut { namespace } => {
                     format!("Setting which roles of {namespace} need a cut for Data")
                 }
+                VersionChange::StoodBefore { namespace } => {
+                    format!(
+                        "Letting more of what removed devices of {namespace} made before they \
+                         were lost count again"
+                    )
+                }
             };
             if ending.is_empty() {
                 format!("{change} signs a new trust context version")
