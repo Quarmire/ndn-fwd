@@ -722,6 +722,7 @@ mod tests {
             None,
             None,
             None,
+            &Default::default(),
         )
         .await;
         assert!(matches!(poll, Ok(ApprovalPoll::Pending(_))), "{poll:?}");
