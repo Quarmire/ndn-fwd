@@ -54,7 +54,10 @@ enum Cmd {
         /// default is the hierarchical floor.
         #[arg(long, default_value_t = false)]
         accept_all: bool,
-        /// Trust-anchor certificate file (NDN Data wire). Repeatable.
+        /// Trust-anchor certificate file (NDN Data wire). Repeatable. Who
+        /// holds the namespace already refuses a version that adds or ends a
+        /// root here, unless a recovery kit signs it (`ndn-fwd recover`):
+        /// they adopt the namespace anew, by its link or QR code.
         #[arg(long = "anchor")]
         anchors: Vec<PathBuf>,
         /// python-lvs-compiled binary schema file.
