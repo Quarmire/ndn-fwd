@@ -30,9 +30,11 @@
 //! 3. **The devices in the person's hand.** On a device that holds the
 //!    namespace, the daemon's own record ([`crate::first_seen`]) tells which of
 //!    the person's other devices it verified before the loss. With a terminal it
-//!    asks when the old root device was lost and which of them the person has in
-//!    their hand; none is chosen beforehand. Without one, `--in-hand <device>`
-//!    and `--lost <when>` say so; else none is. The new CA certifies those again
+//!    asks when the old root device was lost and of each whether the person has it
+//!    in their hand, or of a Hub whether it is still theirs and out of reach of
+//!    whoever has the lost computer; no is the default. Without one,
+//!    `--in-hand <device>` and `--lost <when>` say so; else none is kept. A Hub
+//!    that isn't is revoked by name. The new CA certifies those again
 //!    for the key they have: they need no invite
 //!    ([`ndn_namespace::root::in_hand`]).
 //! 4. **The new root device.** [`ndn_cert::recover_namespace_in_pib`]: a new
@@ -372,6 +374,11 @@ fn held_namespace(pib_dir: &std::path::Path, given: Option<&Name>) -> Option<Nam
     }
 }
 
+/// The device's own name in `key`.
+fn device_name(namespace: &Name, key: &Name) -> String {
+    ndn_cert::roles::parse_device_key(namespace, key).map_or_else(|| key.to_string(), |d| d.device)
+}
+
 /// What the person calls a device: `phone (member)`.
 fn device_words(namespace: &Name, key: &Name) -> String {
     match ndn_cert::roles::parse_device_key(namespace, key) {
@@ -400,10 +407,7 @@ async fn in_hand(
         }
         return Ok((lost, Vec::new()));
     };
-    let offered = async |lost_at: u64| {
-        let offered = in_hand::offered(daemon, pib_dir, &namespace, lost_at).await;
-        offered.map_err(render)
-    };
+    let offered = async |lost_at: u64| in_hand::offered(daemon, pib_dir, &namespace, lost_at).await;
     if !named.is_empty() {
         let Some(at) = lost else {
             bail!(
@@ -411,9 +415,29 @@ async fn in_hand(
                  before the loss is certified again. Nothing was signed"
             );
         };
-        return Ok((lost, chosen(&namespace, &offered(at).await?, &named)?));
+        let offered = offered(at).await.map_err(render)?;
+        let kept = chosen(&namespace, &offered, &named)?;
+        for hub in offered.iter().filter(|o| o.role == ndn_cert::Role::Node) {
+            if kept.contains(&hub.key) {
+                eprintln!(
+                    "warning: --in-hand {}: a Hub is safe to keep only if nobody with the lost \
+                     computer could log in to it (an SSH key, a saved password)",
+                    device_name(&namespace, &hub.key)
+                );
+            }
+        }
+        return Ok((lost, kept));
     }
-    let known = offered(lost.unwrap_or_else(now_ms)).await?;
+    // A record that can't be read costs an invite for each, never the recovery.
+    let none = |e: RootError| {
+        eprintln!(
+            "# Which of your devices could be kept isn't known: {:#}",
+            render(e)
+        );
+        Vec::new()
+    };
+    let known = offered(lost.unwrap_or_else(now_ms)).await;
+    let known = known.unwrap_or_else(none);
     if known.is_empty() {
         eprintln!(
             "# This device knows no other device of {namespace} for certain (its daemon keeps a \
@@ -424,64 +448,60 @@ async fn in_hand(
     }
     if !interactive() {
         for device in &known {
-            eprintln!("# could be kept: {}", device_words(&namespace, &device.key));
+            eprintln!(
+                "# taken as not kept: {}",
+                device_words(&namespace, &device.key)
+            );
         }
         eprintln!(
-            "# None is, since there is no terminal to ask which you have in your hand: say so with \
-             --in-hand <device>, and --lost <when>. Each needs a new invite else."
+            "# There is no terminal to ask. A device you have in your hand, or a Hub that nobody \
+             with the lost computer could log in to, you keep with --in-hand <name> and \
+             --lost <when>."
         );
         return Ok((lost, Vec::new()));
     }
     let (lost, known) = match lost {
         Some(at) => (at, known),
         None => {
-            let why = "Of your other devices, those you have in your hand can go on as they are, if \
-                       this one knew them before the loss.";
+            let why = "Your other devices can go on as they are, if this one knew them before the \
+                       loss.";
             let at = ask_loss_time(why, "recover")?;
-            (at, offered(at).await?)
+            (at, offered(at).await.unwrap_or_else(none))
         }
     };
     if known.is_empty() {
         eprintln!("# This device knew none of them before that: each needs a new invite.");
-        return Ok((Some(lost), Vec::new()));
     }
-    eprintln!("Which of these do you have in your hand right now?");
-    for (i, device) in known.iter().enumerate() {
+    let mut kept = Vec::new();
+    for device in known {
+        let since = format_when(device.first_seen_ms);
         eprintln!(
-            "  {}  {}, known here since {}",
-            i + 1,
-            device_words(&namespace, &device.key),
-            format_when(device.first_seen_ms)
+            "{} (known here since {since})",
+            device_words(&namespace, &device.key)
         );
-    }
-    eprintln!("Name only what you can see: a thief who has one of them stays in with it.");
-    loop {
-        eprint!("Their numbers (e.g. 1 3), or Enter for none: ");
+        eprint!("{} [y/N] ", kept_question(&namespace, &device));
         let _ = std::io::Write::flush(&mut std::io::stderr());
         let mut answer = String::new();
         if std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut answer)? == 0 {
             bail!("recover refused: no answer. Nothing was signed");
         }
-        match numbered(&known, &answer) {
-            Some(keys) => return Ok((Some(lost), keys)),
-            None => eprintln!("Give numbers from 1 to {}.", known.len()),
+        if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            kept.push(device.key);
         }
     }
+    Ok((Some(lost), kept))
 }
 
-/// The keys of `offered` by their numbers in `answer`, from 1.
-fn numbered(offered: &[InHand], answer: &str) -> Option<Vec<Name>> {
-    let words = answer.split([' ', ',', '\t', '\n', '\r']);
-    let words = words.filter(|w| !w.is_empty());
-    let mut keys = words
-        .map(|w| {
-            let at = w.parse::<usize>().ok()?.checked_sub(1)?;
-            Some(offered.get(at)?.key.clone())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    keys.sort();
-    keys.dedup();
-    Some(keys)
+/// What decides whether `device` goes on with its key: a Hub is in nobody's hand, and the lost
+/// computer may have the login to it.
+fn kept_question(namespace: &Name, device: &InHand) -> String {
+    let name = device_name(namespace, &device.key);
+    match device.role {
+        ndn_cert::Role::Node => {
+            format!("Is {name} still yours, and could nobody with the lost computer log in to it?")
+        }
+        _ => format!("Do you still have {name} in your hand?"),
+    }
 }
 
 /// The keys of `offered` that `named` names, by the device's name or its key.
@@ -743,6 +763,14 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
             RevokedKind::OtherDevice => "another of your devices; pair it again",
         };
         println!("revoked        = {key} ({what})");
+        let hub = ndn_cert::roles::parse_device_key(&namespace, key)
+            .filter(|d| matches!(kind, RevokedKind::OtherDevice) && d.role == ndn_cert::Role::Node);
+        if let Some(hub) = hub {
+            println!(
+                "# {} was removed. To make it your Hub again, pair it as a new one.",
+                hub.device
+            );
+        }
     }
     // Every cut v{next} holds: the held ones, carried, and those given.
     for cut in v.bump.context.revocation_cuts() {
@@ -972,8 +1000,8 @@ mod tests {
         given.iter().map(ToString::to_string).collect()
     }
 
-    /// The devices in the person's hand, by number and by name; one not offered, and a number out
-    /// of the list, name nobody.
+    /// The devices in the person's hand, by name or key; one not offered is refused. A Hub is asked
+    /// for by whether it is out of a thief's reach.
     #[test]
     fn the_devices_in_hand_are_those_named() {
         let ns: Name = "/home/bob".parse().unwrap();
@@ -982,17 +1010,17 @@ mod tests {
             .map(|at| InHand {
                 key: format!("/home/bob/{at}").parse().unwrap(),
                 public_key: Default::default(),
+                role: match at.starts_with("node") {
+                    true => ndn_cert::Role::Node,
+                    false => ndn_cert::Role::Member,
+                },
                 first_seen_ms: 1,
                 last_seen_ms: 1,
             })
             .collect();
         let (phone, hub) = (known[0].key.clone(), known[1].key.clone());
-        assert_eq!(numbered(&known, "\n"), Some(Vec::new()));
-        assert_eq!(numbered(&known, "2\n"), Some(vec![hub.clone()]));
-        assert_eq!(numbered(&known, "2, 1 2").unwrap().len(), 2);
-        for wrong in ["0", "3", "phone", "1 x"] {
-            assert_eq!(numbered(&known, wrong), None, "{wrong}");
-        }
+        assert!(kept_question(&ns, &known[0]).contains("Phone in your hand"));
+        assert!(kept_question(&ns, &known[1]).contains("log in to it"));
         let by_key = hub.to_string();
         assert_eq!(
             chosen(&ns, &known, &["phone", &by_key]).unwrap(),

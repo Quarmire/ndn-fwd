@@ -504,8 +504,10 @@ USAGE:
                                           revoked and devices enroll again,
                                           except those you have in your hand:
                                           it asks which of the devices it knew
-                                          before the loss (without a terminal:
-                                          --in-hand <device>, with --lost).
+                                          before the loss you still have
+                                          (without a terminal: --in-hand
+                                          <device>, with --lost); a Hub you
+                                          don't keep is revoked by name.
                                           Of the other recovery kits only those
                                           named with --keep-kit stay (the rest
                                           are revoked), whatever became of the
@@ -1269,7 +1271,7 @@ async fn main() -> Result<()> {
     // Each CertFetcher dedups concurrent requests and backs off after a failure.
     ndn_app::install_engine_cert_fetcher(&engine, cancel.child_token());
     if let Some(validator) = engine.validator() {
-        first_seen::attach(&validator, &pib_root(&fwd_config), &trust_keyring)?;
+        first_seen::attach(&validator, &pib_root(&fwd_config), &trust_keyring);
     }
     if let Some(validator) = &localhop_validator {
         let fetcher =
