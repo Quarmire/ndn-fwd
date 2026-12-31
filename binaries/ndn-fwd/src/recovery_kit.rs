@@ -146,6 +146,7 @@ async fn create(args: &[String]) -> Result<()> {
         fingerprint,
         kit,
         words,
+        alone,
         held_version,
         version,
         root_key,
@@ -246,6 +247,10 @@ async fn create(args: &[String]) -> Result<()> {
                 "# key, refresh it: ndn-fwd recovery-kit refresh {}",
                 out.display()
             );
+            println!("# To recover with it, ndn-fwd must be as new as this one, or newer.");
+            if !alone {
+                println!("# {NOT_ALONE}.");
+            }
         }
         KitFormat::Yubikey => {
             println!(
@@ -345,10 +350,12 @@ fn refresh(args: &[String]) -> Result<()> {
     println!("# ndn-fwd recovery-kit refresh");
     println!("namespace      = {}", refreshed.namespace);
     match refreshed.v_kit {
-        Some(v) => println!("kit_copy       = v{v} (recovers alone up to this version)"),
-        None => println!(
-            "kit_copy       = none: the namespace's lineage is over what a kit carries; the kit \
-             recovers from the network only"
+        Some(v) if refreshed.alone => {
+            println!("kit_copy       = v{v} (recovers alone up to this version)")
+        }
+        v => println!(
+            "kit_copy       = {}: {NOT_ALONE}",
+            v.map_or("none".to_string(), |v| format!("v{v}"))
         ),
     }
     let endpoints: Vec<String> = refreshed
@@ -365,6 +372,10 @@ fn refresh(args: &[String]) -> Result<()> {
     );
     Ok(())
 }
+
+/// Of a file kit whose copy of the namespace isn't enough by itself.
+const NOT_ALONE: &str = "the kit recovers with a network only, from a device or Hub that has the \
+                         namespace";
 
 /// A refused `revoke` of the kit `key`, as the CLI says it.
 fn revoke_refused(e: RootError, key: &Name, pib_dir: &Path) -> anyhow::Error {

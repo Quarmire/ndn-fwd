@@ -784,6 +784,31 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
     for dropped in &v.dropped_cuts {
         println!("dropped_cut    = {}: {}", dropped.key, dropped.reason);
     }
+    if let Some(of) = v.settings_of {
+        println!(
+            "settings       = those of v{of}, the last one this device had before the loss: relays, CA, \
+             link policy and schema were changed since. Make a change of your own again"
+        );
+    }
+    // For its size: whoever had the lost root can fill a version.
+    let left = &v.left_out;
+    for (what, names) in [
+        ("relay, not advertised any more", &left.relays),
+        ("when it was removed", &left.cuts),
+        ("removal by name, its CA being gone", &left.revocations),
+    ] {
+        for name in names {
+            println!("left_out       = {name}: {what}");
+        }
+    }
+    if left.settings {
+        println!("left_out       = settings: they are those of a new namespace");
+    }
+    if let Some(octets) = left.still {
+        println!(
+            "warning        = the version has {octets} octets: some devices may not be able to take it"
+        );
+    }
     for name in &v.not_carried {
         println!(
             "not_carried    = v{} revoked {name}, which would end the new keys too: somebody else \

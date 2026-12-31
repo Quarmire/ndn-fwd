@@ -973,6 +973,7 @@ impl App {
                 cut_keys,
                 dropped_cuts,
                 not_carried,
+                left_out,
             } => {
                 let mut lines = vec![
                     format!("This device is now the main device of {namespace}, as {identity}."),
@@ -1020,6 +1021,7 @@ impl App {
                         "Left out that {name} is removed, which would end the new keys too: somebody else had the lost main key and wrote it."
                     ));
                 }
+                lines.extend(left_out);
                 for dropped in &dropped_cuts {
                     lines.push(format!(
                         "Dropped a list of packets to keep that the old version held: {dropped}."
@@ -1111,6 +1113,7 @@ impl App {
                 namespace,
                 version,
                 location,
+                needs_network,
                 handed: h,
                 ..
             } => {
@@ -1119,6 +1122,9 @@ impl App {
                 )];
                 if let Some(location) = location {
                     lines.push(format!("Kept at: {location}"));
+                }
+                if needs_network {
+                    lines.push("It recovers with a network only, from a device or Hub that has the namespace.".into());
                 }
                 lines.push(match &h {
                     Ok(h) => handed(h),

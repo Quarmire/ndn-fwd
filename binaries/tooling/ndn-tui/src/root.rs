@@ -298,6 +298,8 @@ pub enum RootDone {
         dropped_cuts: Vec<String>,
         /// The revocations of the old version that would end the new keys.
         not_carried: Vec<String>,
+        /// What else the recovery left out or took from an earlier version, in words.
+        left_out: Vec<String>,
     },
     Revoked {
         namespace: String,
@@ -329,6 +331,8 @@ pub enum RootDone {
         words: Option<Zeroizing<String>>,
         /// A file kit's path, or a security key's serial and slot.
         location: Option<String>,
+        /// A file kit that recovers with a network only.
+        needs_network: bool,
         /// `Err`: whether the daemon took the version is not known.
         handed: Result<Handed, TrustRefusal>,
     },
@@ -541,6 +545,7 @@ pub async fn run(
                     .map(|d| format!("{}: {}", d.key, d.reason))
                     .collect(),
                 not_carried: r.version.not_carried.iter().map(Name::to_string).collect(),
+                left_out: left_out(&r.version),
             }
         }
         RootOp::Revoke {
@@ -641,6 +646,7 @@ pub async fn run(
                 version: done.version,
                 key: done.key.to_string(),
                 words: done.words.as_ref().map(|seed| seed.to_words()),
+                needs_network: matches!(done.kit, KitLocation::File(_)) && !done.alone,
                 location: match &done.kit {
                     KitLocation::Words => None,
                     KitLocation::File(path) => Some(path.display().to_string()),
@@ -843,4 +849,30 @@ pub fn schema_lines(pib: &Path, namespace: &Name) -> Result<Vec<String>, Failure
         }
     }
     Ok(lines)
+}
+
+/// What the recovery `version` has from an earlier version, and left out for its size.
+fn left_out(version: &ndn_cert::RecoveryVersion) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(of) = version.settings_of {
+        lines.push(format!(
+            "Hubs and settings were changed after the loss: they are those of version {of} again."
+        ));
+    }
+    let left = &version.left_out;
+    let removed = left.cuts.len() + left.revocations.len();
+    if left.relays.len() + removed > 0 {
+        lines.push(format!(
+            "The last version was too large, so {} Hubs were left out, and of {removed} removed devices the removal or its time. None of these devices counts again.",
+            left.relays.len(),
+        ));
+    }
+    if left.settings {
+        lines.push("Its settings were left out: they are those of a new identity.".into());
+    }
+    if left.still.is_some() {
+        lines
+            .push("The new version is very large: some devices may not be able to take it.".into());
+    }
+    lines
 }
