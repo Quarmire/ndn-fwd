@@ -85,8 +85,6 @@ mod recover;
 mod recovery_kit;
 mod renewal;
 mod revoke;
-#[cfg(all(target_os = "linux", feature = "spsc-shm"))]
-mod ring_attach;
 mod root_host;
 mod root_key;
 mod schema_cmd;
@@ -1619,13 +1617,6 @@ async fn main() -> Result<()> {
     // runs no links, saying so.
     #[cfg(feature = "quic")]
     extra_modules.push(Arc::new(links_mgmt::LinksMgmtModule::new(links.clone())));
-    // `side/ring-attach` and `side/ring-detach`: this forwarder reads a ring pair as a face. It
-    // replaces the built-in `side` module (which answers 501 to the two) by name. Linux with
-    // the shared-memory faces only: elsewhere the built-in's 501 says there are no rings.
-    #[cfg(all(target_os = "linux", feature = "spsc-shm"))]
-    extra_modules.push(Arc::new(mgmt_ndn::SideModule::with_ring_attacher(
-        Arc::new(ring_attach::RingFaces::default()),
-    )));
     let ndn_handler_task = tokio::spawn(mgmt_ndn::mount_management(
         &engine,
         cancel.clone(),
