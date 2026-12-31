@@ -1,0 +1,74 @@
+name: Interop — ndn-fwd (weekly)
+
+# Scheduled and manually-dispatched foreign-peer interoperability checks
+# against reference container images (ndnd Go DV + C++ NFD/NLSR).
+# Never runs on push/PR so normal CI stays fast and hermetic; fails loudly
+# via STRICT_SKIP=1 if any prerequisite or container is unavailable.
+
+on:
+  schedule:
+    # Weekly on Sundays at 05:00 UTC.
+    - cron: "0 5 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: interop-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: ndn-fwd
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  routing-interop:
+    name: verified routing interop (DV vs ndnd, NLSR vs C++ NLSR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ndn-fwd }
+      - uses: actions/checkout@v4
+        # pinned sibling; bump deliberately when adopting newer ndn-rs (see workspace STATE.md)
+        with: { repository: "${{ github.repository_owner }}/ndn-rs", ref: e3a6613c06a78dd528d327a42729d34c8fec6cc8, path: ndn-rs }
+      - uses: actions/checkout@v4
+        # pinned sibling; bump deliberately when adopting newer ndn-ext (see workspace STATE.md)
+        with: { repository: "${{ github.repository_owner }}/ndn-ext", ref: 6f36e4824872332ec97dffad57ac23aa00c3872d, path: ndn-ext }
+      - uses: actions/checkout@v4
+        # pinned sibling; needed since P2/D5 — ndn-ext's radio faces resolve
+        # ndn-frame-io/ndn-radio-hal/ndn-env from ndn-radio-drivers/crates/
+        with: { repository: "${{ github.repository_owner }}/ndn-radio-drivers", ref: 75944cb6d276bb2a47ae0062afa499fa8f1fc781, path: ndn-radio-drivers }
+      - uses: actions/checkout@v4
+        # pinned sibling; ndn-fwd path-deps ndn-radio's named-radio medium face
+        # (ndn-phy-wifi / ndn-radio-cognition / ndn-coding)
+        with: { repository: "${{ github.repository_owner }}/ndn-radio", ref: 10e11feb8770b02778f075abc738fa4dd4fc9ebe, path: ndn-radio }
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ndn-fwd
+          shared-key: interop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build ndn-fwd and ndn-sec
+        run: cargo build -p ndn-fwd -p ndn-tools
+      - name: Pull reference images
+        run: |
+          docker pull ghcr.io/named-data/ndnd:latest
+          docker pull ghcr.io/named-data/nfd:latest
+          docker pull ghcr.io/named-data/nlsr:latest
+      - name: Run verified DV & NLSR interop (STRICT_SKIP=1)
+        run: |
+          mkdir -p /tmp/interop-logs
+          LOGS=/tmp/interop-logs STRICT_SKIP=1 \
+            bash testbed/tests/interop/run_all.sh --strict-skip dv_verified nlsr_verified
+      - name: Upload interop logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-logs
+          path: /tmp/interop-logs
+          if-no-files-found: ignore

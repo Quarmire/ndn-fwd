@@ -21,9 +21,18 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RESULTS_DIR="${RESULTS_DIR:-/results}"
+RESULTS_DIR="${RESULTS_DIR:-${TMPDIR:-/tmp}/ndn-interop-results}"
 TIMESTAMP=$(date -u +"%Y%m%dT%H%M%SZ")
 REPORT="${RESULTS_DIR}/interop-${TIMESTAMP}.txt"
+STRICT_SKIP="${STRICT_SKIP:-0}"
+
+FILTERS=()
+for arg in "$@"; do
+  case "${arg}" in
+    --strict-skip) STRICT_SKIP=1 ;;
+    *) FILTERS+=("${arg}") ;;
+  esac
+done
 
 mkdir -p "${RESULTS_DIR}"
 
@@ -31,14 +40,38 @@ PASS=0
 FAIL=0
 SKIP=0
 
+matches_filter() {
+  local scenario="$1"
+  local script="$2"
+  if [ "${#FILTERS[@]}" -eq 0 ]; then
+    return 0
+  fi
+  for f in "${FILTERS[@]}"; do
+    if [[ "${scenario}" == *"${f}"* || "${script}" == *"${f}"* ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 run_test() {
   local scenario="$1"
   local desc="$2"
   local script="$3"
   shift 3
 
+  if ! matches_filter "${scenario}" "${script}"; then
+    return 0
+  fi
+
   local EXIT=0
-  bash "${SCRIPT_DIR}/${script}" "$@" 2>/tmp/interop-err || EXIT=$?
+  if [ -n "${LOGS:-}" ]; then
+    local SCRIPT_LOGS="${LOGS}/${script%.sh}"
+    mkdir -p "${SCRIPT_LOGS}"
+    LOGS="${SCRIPT_LOGS}" bash "${SCRIPT_DIR}/${script}" "$@" 2>/tmp/interop-err || EXIT=$?
+  else
+    bash "${SCRIPT_DIR}/${script}" "$@" 2>/tmp/interop-err || EXIT=$?
+  fi
   if [ "${EXIT}" -eq 0 ]; then
     echo "[${scenario}] PASS: ${desc}" | tee -a "${REPORT}"
     PASS=$(( PASS + 1 ))
@@ -100,11 +133,33 @@ run_test "app/yanfd-ndnts-consumer" \
   "NDNts consumer → yanfd → ndn-rs producer" \
   "app_yanfd_ndnts_consumer.sh"
 
+# ── Verified routing & trust interop ─────────────────────────────────────────
+
+echo "" | tee -a "${REPORT}"
+echo "## Verified Routing & Trust Interop" | tee -a "${REPORT}"
+
+run_test "routing/dv-verified" \
+  "ndn-fwd DV ↔ ndnd (Go) verified Sync Interests and advertisements" \
+  "dv_verified.sh"
+
+run_test "routing/nlsr-verified" \
+  "ndn-fwd NLSR ↔ C++ NLSR verified hellos and LSAs" \
+  "nlsr_verified.sh"
+
+run_test "trust/context-anchor-cxx" \
+  "ndn-rs adopts ndn-cxx (ndnsec) certificate as trust-context anchor" \
+  "context_anchor_cxx.sh"
+
 # ── Summary ──────────────────────────────────────────────────────────────────
 
 echo "" | tee -a "${REPORT}"
 echo "Results: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped" | tee -a "${REPORT}"
 
 if [ "${FAIL}" -gt 0 ]; then
+  exit 1
+fi
+
+if [ "${STRICT_SKIP}" != "0" ] && { [ "${SKIP}" -gt 0 ] || [ "${PASS}" -eq 0 ]; }; then
+  echo "ERROR: STRICT_SKIP=1 requires all selected interop scenarios to run and pass (${PASS} passed, ${SKIP} skipped)." | tee -a "${REPORT}" >&2
   exit 1
 fi

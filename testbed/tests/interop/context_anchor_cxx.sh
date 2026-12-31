@@ -12,8 +12,8 @@
 set -euo pipefail
 
 command -v ndnsec >/dev/null 2>&1 || {
-  echo "SKIP: ndnsec (ndn-cxx) not installed — cross-impl anchor check not run"
-  exit 0
+  echo "SKIP: ndnsec (ndn-cxx) not installed — cross-impl anchor check not run" >&2
+  exit 2
 }
 
 REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
