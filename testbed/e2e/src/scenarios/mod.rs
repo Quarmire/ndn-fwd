@@ -72,6 +72,8 @@ pub const ALL: &[&str] = &[
     "kept",
     "kept-recovery",
     "kept-found",
+    "kept-back",
+    "kept-twice",
     "key-custody",
 ];
 
@@ -107,6 +109,8 @@ pub fn run(name: &str, sc: &mut Scenario) -> Result<(), Abort> {
         "kept" => kept::run(sc),
         "kept-recovery" => kept::run_recovery(sc),
         "kept-found" => kept::run_found(sc),
+        "kept-back" => kept::run_back(sc),
+        "kept-twice" => kept::run_twice(sc),
         "key-custody" => key_custody::run(sc),
         other => unreachable!("unknown scenario {other}"),
     }

@@ -42,6 +42,9 @@ const RELAY: &str = "/kr";
 const RELAY_HOST: u8 = 4;
 /// Within which what one wrote is read by another.
 const COMES: Duration = Duration::from_secs(60);
+/// The same where a computer that knew nobody yet refused those who dialled until it takes none of
+/// their dials for a minute.
+const COOLED: Duration = Duration::from_secs(180);
 /// One answer of an app.
 const ANSWERS: Duration = Duration::from_secs(120);
 /// What `service-peer` seals its people's root with.
@@ -664,7 +667,7 @@ pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
 
 /// kept-found (wy15): Bob joined by the code of Ann's desk and knows no other device of hers that is
 /// on. The desk is destroyed, and she recovers on an empty computer at its address, which knows
-/// nobody: Bob hears of it there by himself. Once her laptop is paired with it again, what each
+/// nobody and lets no device ask any more: Bob hears of it there by himself. Once her laptop is paired with it again, what each
 /// saves comes to the other through the new computer.
 pub fn run_found(sc: &mut Scenario) -> Result<(), Abort> {
     if !computers(sc, 3)? {
@@ -711,6 +714,8 @@ pub fn run_found(sc: &mut Scenario) -> Result<(), Abort> {
             let how = ["--device", "ann2", "--root-store", "sealed-file"];
             let how = [&words[..], &how, &["--key-store", "file"]].concat();
             cx.ok(new.agent(&how), "recovering")?;
+            // As it is a day later, and from then on.
+            cx.ok(new.agent(&["back", "--close"]), "letting no device ask")?;
             Ok(new)
         },
     )?;
@@ -744,6 +749,209 @@ pub fn run_found(sc: &mut Scenario) -> Result<(), Abort> {
             hers.until(cx, &format!("app-read {trip} /bob"), "after")?;
             hers.at_last(cx, &format!("app-put {trip} /new after"))?;
             his.until(cx, &format!("app-read {trip} /new"), "after")
+        },
+    )
+}
+
+/// Recover on `new`, an empty computer, with the kit `given` and no word on a terminal.
+fn recovers(cx: &mut Cx<'_>, new: &Home, device: &str, given: &[&str]) -> StepResult<()> {
+    let how = ["--namespace", &new.person, "--device", device];
+    let kept = ["--root-store", "sealed-file", "--key-store", "file"];
+    let all = [&["recover", "--kit"], given, &how, &kept].concat();
+    cx.ok(new.agent(&all), "recovering").map(|_| ())
+}
+
+/// kept-back (wy15): Ann's laptop and four friends, who know only her desk, are all on when she
+/// recovers on an empty computer at its address. They hear of it there by themselves, all at once,
+/// and the laptop then asks to be let in: it shows six numbers, and she types them on the new
+/// computer. No code is made for anybody.
+pub fn run_back(sc: &mut Scenario) -> Result<(), Abort> {
+    if !computers(sc, 6)? {
+        return Ok(());
+    }
+    let (desk, laptop, friends) = sc.step(
+        "Ann has a desk and a laptop, and makes a kit; four friends join the laptop's collection by \
+         codes of the desk",
+        |cx| {
+            cx.concept("a kit on a file");
+            let desk = person(cx, "ann", 1)?;
+            let laptop = paired(cx, &desk, "laptop", 2)?;
+            let mut laptops = laptop.app(cx, "notes")?;
+            let trip = laptops.at_last(cx, "app-make shared")?;
+            laptops.at_last(cx, &format!("app-put {trip} /laptop before"))?;
+            let mut hers = desk.app(cx, "notes")?;
+            hers.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            let mut friends = Vec::new();
+            for (node, k) in [("bob", 3), ("carol", 4), ("dan", 5), ("eve", 6)] {
+                let friend = person(cx, node, k)?;
+                let mut his = friend.app(cx, "notes")?;
+                let code = hers.at_last(cx, &format!("app-invite {trip}"))?;
+                his.at_last(cx, &format!("app-join {code}"))?;
+                his.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+                friends.push(friend);
+            }
+            let kit = cx.w.dir.join("kit").display().to_string();
+            cx.ok(
+                desk.agent(&["kit", "create", "file", &kit]),
+                "making the kit",
+            )?;
+            wait_for(cx, "her laptop knows of the kit", COMES, |_| {
+                Ok(laptop.newest() == desk.newest())
+            })?;
+            // They joined by the desk. Who they are has to be known elsewhere too, once it is gone.
+            for friend in &friends {
+                let known = Home {
+                    person: friend.person.clone(),
+                    ..laptop.clone()
+                };
+                let what = format!("the laptop knows {}'s trust context", friend.node);
+                let took = wait_for(cx, &what, COOLED, |_| Ok(known.newest().is_some()))?;
+                cx.evidence(&format!("{what}, {}s after", took.as_secs()));
+            }
+            Ok((desk, laptop, friends))
+        },
+    )?;
+    let (new, _on) = sc.step(
+        "the desk is destroyed, and she recovers with the kit on an empty computer at its address; \
+         her laptop and the four find it and have heard of the recovery",
+        |cx| {
+            cx.concept("hearing of a recovery");
+            desk.off();
+            fs::remove_dir_all(&desk.root).map_err(|e| format!("destroying the desk: {e}"))?;
+            let mut new = Home::new(cx, "ann2", 1)?;
+            new.person = desk.person.clone();
+            let kit = cx.w.dir.join("kit").display().to_string();
+            recovers(cx, &new, "ann2", &[&kit])?;
+            let on = new.connected(cx, "identity")?;
+            for of in friends.iter().chain([&laptop]) {
+                let ann = Home {
+                    person: new.person.clone(),
+                    ..of.clone()
+                };
+                let what = format!("{} has Ann's newest trust context", of.node);
+                wait_for(cx, &what, COMES, |_| {
+                    Ok(ann.newest().is_some() && ann.newest() == new.newest())
+                })?;
+            }
+            Ok((new, on))
+        },
+    )?;
+    sc.step(
+        "her laptop shows six numbers, she types them on the new computer, and it is one of hers \
+         again",
+        |cx| {
+            cx.concept("coming back after a recovery");
+            let status = || laptop.agent(&["status"]).run().stdout;
+            let mut digits = String::new();
+            wait_for(cx, "the laptop shows its numbers", COMES, |_| {
+                let status = status();
+                let shown = status.split_once("there, ndn-agent back ");
+                digits = shown.map_or_else(String::new, |(_, d)| d.chars().take(6).collect());
+                Ok(digits.len() == 6)
+            })?;
+            cx.ok(new.agent(&["back", &digits]), "letting it back in")?;
+            wait_for(cx, "the laptop isn't cut off any more", COMES, |_| {
+                let status = status();
+                Ok(!status.is_empty() && !status.contains("cut off"))
+            })?;
+            Ok(())
+        },
+    )?;
+    sc.step(
+        "all four have their full link with the new computer too",
+        |cx| {
+            cx.concept("known again after a recovery");
+            // By it she knows who is in her collections.
+            let _hers = new.app(cx, "notes")?;
+            let log = new.root.join("person/agent.log");
+            for friend in &friends {
+                let from = format!("remote={}:", friend.ip);
+                let what = format!("the new computer is linked with {}'s", friend.node);
+                let took = wait_for(cx, &what, COOLED, |_| {
+                    let log = fs::read_to_string(&log).map_err(|e| format!("its log: {e}"))?;
+                    let up = |l: &str| l.contains("link up") && l.contains("/admin/desk");
+                    Ok(log.lines().any(|l| l.contains(&from) && up(l)))
+                })?;
+                cx.evidence(&format!("{what}, {}s after", took.as_secs()));
+            }
+            Ok(())
+        },
+    )
+}
+
+/// kept-twice (wy15): Ann has a desk, a Hub and a kit of words. She recovers with the words, and
+/// loses that computer too before the Hub is paired with it again. The Hub, which that recovery cut
+/// off, is all there is to recover from with the words once more.
+pub fn run_twice(sc: &mut Scenario) -> Result<(), Abort> {
+    if !computers(sc, 2)? {
+        return Ok(());
+    }
+    let (desk, hub, _hub_on, words) =
+        sc.step("Ann has a desk and a Hub, and a kit of words", |cx| {
+            cx.concept("a kit of words");
+            let desk = person(cx, "ann", 1)?;
+            let mut hub = Home::new(cx, "hub", 2)?;
+            hub.person.clone_from(&desk.person);
+            let _open = desk.connected(cx, "identity")?;
+            let listen = format!("0.0.0.0:{HUB_PORT}");
+            let how = ["--device", "box", "--key-store", "file", "--listen"];
+            pair_by_hand(cx, &desk, &hub, true, &[&how[..], &[&listen]].concat())?;
+            let on = hub.connected(cx, "hub")?;
+            let make = ["kit", "create", "words", "--words-to-stdout"];
+            let said = cx.ok(desk.agent(&make), "making the kit")?.stdout;
+            let is_word = |w: &str| w.bytes().all(|b| b.is_ascii_lowercase());
+            let words = said.lines().find(|l| {
+                let words: Vec<_> = l.split_whitespace().collect();
+                words.len() == 24 && words.into_iter().all(is_word)
+            });
+            let words = words.ok_or("no line of 24 words")?.trim().to_owned();
+            wait_for(cx, "her Hub knows of the kit", COMES, |_| {
+                Ok(hub.newest() == desk.newest())
+            })?;
+            Ok((desk, hub, on, words))
+        })?;
+    let at = format!("{}:{HUB_PORT}", hub.ip);
+    let again = |cx: &mut Cx<'_>, node: &'static str| -> StepResult<(Home, App)> {
+        let mut new = Home::new(cx, node, 1)?;
+        new.person = hub.person.clone();
+        fs::write(new.root.join("secret/kit"), &words).map_err(|e| format!("the words: {e}"))?;
+        recovers(cx, &new, node, &["words", "--hub", &at])?;
+        let on = new.connected(cx, "identity")?;
+        wait_for(cx, "the Hub has heard of it", COMES, |_| {
+            Ok(new.newest().is_some() && hub.newest() == new.newest())
+        })?;
+        Ok((new, on))
+    };
+    let destroyed = |home: &Home| {
+        home.off();
+        fs::remove_dir_all(&home.root).map_err(|e| format!("destroying {}: {e}", home.node))
+    };
+    let first = sc.step(
+        "the desk is destroyed; she recovers with the words through the Hub, and that cuts it off",
+        |cx| {
+            cx.concept("recovering with words through a Hub");
+            destroyed(&desk)?;
+            let first = again(cx, "ann2")?;
+            let status = hub.agent(&["status"]).run().stdout;
+            match status.contains("cut off") {
+                true => Ok(first),
+                false => Err(format!("the Hub isn't cut off: {status}")),
+            }
+        },
+    )?;
+    sc.step(
+        "that computer is destroyed too; she recovers with the words once more, through the Hub that \
+         is cut off",
+        |cx| {
+            cx.concept("recovering through a Hub that was cut off");
+            let before = first.0.newest();
+            destroyed(&first.0)?;
+            drop(first);
+            let (new, _on) = again(cx, "ann3")?;
+            match new.newest() == before {
+                false => Ok(()),
+                true => Err("nothing was recovered".into()),
+            }
         },
     )
 }
