@@ -570,16 +570,16 @@ fn pair_by_hand(
 }
 
 /// kept-recovery (da10): Ann's desk, her master device, is destroyed. She recovers with her kit on
-/// an empty computer while her laptop is off. Her Hub and then the laptop are paired with it again,
-/// each by a code, and what she shared goes on through the laptop, for her and for Bob, who joined
-/// by the laptop's code and so knows where it answers.
+/// an empty computer at its address while her laptop is off. Her Hub and then the laptop are paired
+/// with it again, each by a code, and what she shared goes on for her and for Bob, who joined by the
+/// desk's code and hears of the recovery from the new computer, with no code.
 pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
     if !computers(sc, 4)? {
         return Ok(());
     }
-    let (desk, laptop, hub, mut his, trip) = sc.step(
-        "Ann has a desk, a Hub and a laptop, and makes a kit; Bob joins the laptop's collection, \
-         and the desk has it too",
+    let (desk, laptop, hub, bob, mut his, trip) = sc.step(
+        "Ann has a desk, a Hub and a laptop, and makes a kit; Bob joins the laptop's collection \
+         by the desk's code",
         |cx| {
             cx.concept("a kit on a file");
             let (desk, bob) = (person(cx, "ann", 1)?, person(cx, "bob", 3)?);
@@ -600,12 +600,12 @@ pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
             let laptop = paired(cx, &desk, "laptop", 2)?;
             let (mut hers, mut his) = (laptop.app(cx, "notes")?, bob.app(cx, "notes")?);
             let trip = hers.at_last(cx, "app-make shared")?;
-            let code = hers.at_last(cx, &format!("app-invite {trip}"))?;
-            his.at_last(cx, &format!("app-join {code}"))?;
             hers.at_last(cx, &format!("app-put {trip} /laptop before"))?;
-            his.until(cx, &format!("app-read {trip} /laptop"), "before")?;
             let mut desks = desk.app(cx, "notes")?;
             desks.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            let code = desks.at_last(cx, &format!("app-invite {trip}"))?;
+            his.at_last(cx, &format!("app-join {code}"))?;
+            his.until(cx, &format!("app-read {trip} /laptop"), "before")?;
             desks.at_last(cx, &format!("app-put {trip} /ann before"))?;
             his.until(cx, &format!("app-read {trip} /ann"), "before")?;
             hers.until(cx, &format!("app-read {trip} /ann"), "before")?;
@@ -618,7 +618,15 @@ pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
             wait_for(cx, "her Hub and her laptop know of the kit", COMES, |_| {
                 Ok([&hub, &laptop].iter().all(|h| h.newest() == desk.newest()))
             })?;
-            Ok((desk, laptop, (hub, on), his, trip))
+            // He joined by the desk. Who he is has to be known elsewhere too, once it is gone.
+            let known = Home {
+                person: bob.person.clone(),
+                ..laptop.clone()
+            };
+            wait_for(cx, "her laptop knows Bob's trust context", COMES, |_| {
+                Ok(known.newest().is_some())
+            })?;
+            Ok((desk, laptop, (hub, on), bob, his, trip))
         },
     )?;
     let new = sc.step(
@@ -638,11 +646,25 @@ pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
             Ok(new)
         },
     )?;
+    let on = sc.step(
+        "Bob's computer has heard of the recovery from the new computer, with no code",
+        |cx| {
+            cx.concept("hearing of a recovery");
+            let on = new.connected(cx, "identity")?;
+            let ann = Home {
+                person: new.person.clone(),
+                ..bob.clone()
+            };
+            wait_for(cx, "Bob has Ann's newest trust context", COMES, |_| {
+                Ok(ann.newest().is_some() && ann.newest() == new.newest())
+            })?;
+            Ok(on)
+        },
+    )?;
     let _on = sc.step(
         "she pairs her Hub again, and the laptop once it is on, each by a code",
         |cx| {
             cx.concept("pairing again after a recovery");
-            let on = new.connected(cx, "identity")?;
             pair_by_hand(cx, &new, &hub.0, true, &[])?;
             let laptop_on = laptop.connected(cx, "identity")?;
             pair_by_hand(cx, &new, &laptop, false, &[])?;
@@ -655,7 +677,9 @@ pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
         |cx| {
             cx.concept("what is shared goes on through another device");
             let mut hers = laptop.app(cx, "notes")?;
+            let mut news = new.app(cx, "notes")?;
             hers.until(cx, &format!("app-read {trip} /ann"), "before")?;
+            news.until(cx, &format!("app-read {trip} /ann"), "before")?;
             hers.at_last(cx, &format!("app-put {trip} /laptop after"))?;
             his.until(cx, &format!("app-read {trip} /laptop"), "after")?;
             his.until(cx, &format!("app-read {trip} /ann"), "before")?;
@@ -695,6 +719,14 @@ pub fn run_found(sc: &mut Scenario) -> Result<(), Abort> {
             )?;
             wait_for(cx, "her laptop knows of the kit", COMES, |_| {
                 Ok(laptop.newest() == desk.newest())
+            })?;
+            // He joined by the desk. Who he is has to be known elsewhere too, once it is gone.
+            let known = Home {
+                person: bob.person.clone(),
+                ..laptop.clone()
+            };
+            wait_for(cx, "her laptop knows Bob's trust context", COMES, |_| {
+                Ok(known.newest().is_some())
             })?;
             Ok((desk, laptop, bob, his, trip))
         },
