@@ -58,7 +58,7 @@ SCENARIOS: lifecycle, lifecycle-push, recovery-destroyed,
            recovery-compromised, negatives, approval, quic-links,
            direct-paths, phone-links, pairing, device-ending, relays, on-demand, membership,
            multi-prefix, tui, dv, notes, shared, stolen, folder, invite,
-           self-certifying, follower, address-change, channels, joined, kept, kept-recovery,
+           self-certifying, follower, address-change, channels, joined, kept, kept-recovery, kept-found,
            key-custody
            (key-custody needs dbus-run-session and gnome-keyring-daemon on PATH)
 ";

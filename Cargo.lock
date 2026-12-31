@@ -3787,6 +3787,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "getrandom 0.2.17",
+ "hmac 0.13.0",
  "ndn-cert",
  "ndn-engine",
  "ndn-face-local",

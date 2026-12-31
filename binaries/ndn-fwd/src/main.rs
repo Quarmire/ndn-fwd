@@ -1398,6 +1398,7 @@ async fn main() -> Result<()> {
         active_identity.as_ref(),
         Arc::clone(&own_certs),
         links::ca_keys(&ca_hosts),
+        pib_root(&fwd_config),
         &fwd_config,
         cancel.child_token(),
         &tasks,

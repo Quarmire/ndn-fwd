@@ -288,6 +288,7 @@ struct DaemonTrust {
     identity: Arc<ActiveIdentity>,
     ca_keys: Vec<OwnMembership>,
     engine: ForwarderEngine,
+    pib_root: std::path::PathBuf,
 }
 
 impl LinkTrust for DaemonTrust {
@@ -338,6 +339,12 @@ impl LinkTrust for DaemonTrust {
     /// The key of each namespace CA this daemon runs.
     fn own_ca_keys(&self) -> Vec<OwnMembership> {
         self.ca_keys.clone()
+    }
+
+    fn kept_versions(&self, namespace: &Name) -> Vec<Bytes> {
+        let kept = ndn_cert::read_stored_versions(&self.pib_root, namespace).unwrap_or_default();
+        let packets = kept.into_iter().filter_map(|(_, read)| read.ok());
+        packets.map(|(_, data)| data.raw().clone()).collect()
     }
 
     fn known_certificate(&self, name: &Name) -> Option<Certificate> {
@@ -418,6 +425,7 @@ pub(crate) fn spawn(
     identity: Option<&Arc<ActiveIdentity>>,
     own_certs: Arc<OwnCertificates>,
     ca_keys: Vec<OwnMembership>,
+    pib_root: std::path::PathBuf,
     config: &ForwarderConfig,
     cancel: CancellationToken,
     tasks: &TaskTracker,
@@ -508,6 +516,7 @@ pub(crate) fn spawn(
                 identity: Arc::clone(identity),
                 ca_keys,
                 engine: engine.clone(),
+                pib_root,
             }),
             faces: Arc::new(EngineFaces(engine.clone())),
             paths: Arc::new(ConfiguredEndpoints),

@@ -662,6 +662,92 @@ pub fn run_recovery(sc: &mut Scenario) -> Result<(), Abort> {
     )
 }
 
+/// kept-found (wy15): Bob joined by the code of Ann's desk and knows no other device of hers that is
+/// on. The desk is destroyed, and she recovers on an empty computer at its address, which knows
+/// nobody: Bob hears of it there by himself. Once her laptop is paired with it again, what each
+/// saves comes to the other through the new computer.
+pub fn run_found(sc: &mut Scenario) -> Result<(), Abort> {
+    if !computers(sc, 3)? {
+        return Ok(());
+    }
+    let (desk, laptop, bob, mut his, trip) = sc.step(
+        "Ann has a desk and a laptop, and makes a kit; Bob joins the laptop's collection by the \
+         desk's code",
+        |cx| {
+            cx.concept("a kit on a file");
+            let (desk, bob) = (person(cx, "ann", 1)?, person(cx, "bob", 3)?);
+            let laptop = paired(cx, &desk, "laptop", 2)?;
+            let (mut laptops, mut his) = (laptop.app(cx, "notes")?, bob.app(cx, "notes")?);
+            let trip = laptops.at_last(cx, "app-make shared")?;
+            laptops.at_last(cx, &format!("app-put {trip} /laptop before"))?;
+            let mut hers = desk.app(cx, "notes")?;
+            hers.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            let code = hers.at_last(cx, &format!("app-invite {trip}"))?;
+            his.at_last(cx, &format!("app-join {code}"))?;
+            his.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            let kit = cx.w.dir.join("kit").display().to_string();
+            cx.ok(
+                desk.agent(&["kit", "create", "file", &kit]),
+                "making the kit",
+            )?;
+            wait_for(cx, "her laptop knows of the kit", COMES, |_| {
+                Ok(laptop.newest() == desk.newest())
+            })?;
+            Ok((desk, laptop, bob, his, trip))
+        },
+    )?;
+    let new = sc.step(
+        "her laptop is off and the desk destroyed; she recovers with the kit on an empty computer \
+         at the desk's address",
+        |cx| {
+            cx.concept("recovering on an empty computer");
+            laptop.off();
+            desk.off();
+            fs::remove_dir_all(&desk.root).map_err(|e| format!("destroying the desk: {e}"))?;
+            let mut new = Home::new(cx, "ann2", 1)?;
+            new.person = desk.person.clone();
+            let kit = cx.w.dir.join("kit").display().to_string();
+            let words = ["recover", "--kit", &kit, "--namespace", &desk.person];
+            let how = ["--device", "ann2", "--root-store", "sealed-file"];
+            let how = [&words[..], &how, &["--key-store", "file"]].concat();
+            cx.ok(new.agent(&how), "recovering")?;
+            Ok(new)
+        },
+    )?;
+    let on = sc.step(
+        "Bob's computer finds the new one where the desk was, and has heard of the recovery with no \
+         code",
+        |cx| {
+            cx.concept("hearing of a recovery");
+            let on = new.connected(cx, "identity")?;
+            let ann = Home {
+                person: new.person.clone(),
+                ..bob.clone()
+            };
+            wait_for(cx, "Bob has Ann's newest trust context", COMES, |_| {
+                Ok(ann.newest().is_some() && ann.newest() == new.newest())
+            })?;
+            Ok(on)
+        },
+    )?;
+    sc.step(
+        "her laptop is paired with it again; what Bob saves comes to the new computer, and what she \
+         saves there to him",
+        |cx| {
+            cx.concept("what is shared goes on after a recovery");
+            let _on = (on, laptop.connected(cx, "identity")?);
+            pair_by_hand(cx, &new, &laptop, false, &[])?;
+            let _keeps = laptop.app(cx, "notes")?;
+            let mut hers = new.app(cx, "notes")?;
+            hers.until(cx, &format!("app-read {trip} /laptop"), "before")?;
+            his.at_last(cx, &format!("app-put {trip} /bob after"))?;
+            hers.until(cx, &format!("app-read {trip} /bob"), "after")?;
+            hers.at_last(cx, &format!("app-put {trip} /new after"))?;
+            his.until(cx, &format!("app-read {trip} /new"), "after")
+        },
+    )
+}
+
 pub fn run(sc: &mut Scenario) -> Result<(), Abort> {
     if !computers(sc, 4)? {
         return Ok(());
