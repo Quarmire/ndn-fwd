@@ -71,6 +71,15 @@ fn purpose_text(purpose: &SecretPurpose) -> String {
                          were lost count again"
                     )
                 }
+                VersionChange::NameKeys { namespace } => {
+                    format!("Saying which keys the main device of {namespace} has")
+                }
+                VersionChange::EndKeyUnderKit { namespace } => {
+                    format!(
+                        "Ending a key that somebody else put under the name of a recovery kit of \
+                         {namespace}"
+                    )
+                }
             };
             if ending.is_empty() {
                 format!("{change} signs a new trust context version")

@@ -796,6 +796,7 @@ pub(crate) async fn run(args: &[String]) -> Result<()> {
         ("relay, not advertised any more", &left.relays),
         ("when it was removed", &left.cuts),
         ("removal by name, its CA being gone", &left.revocations),
+        ("in a role this program doesn't know or use", &left.roles),
     ] {
         for name in names {
             println!("left_out       = {name}: {what}");

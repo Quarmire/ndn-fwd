@@ -413,6 +413,15 @@ pub fn secret_prompt(request: &SecretRequest) -> String {
                          were lost count again"
                     )
                 }
+                VersionChange::NameKeys { namespace } => {
+                    format!("saying which keys the main device of {namespace} has")
+                }
+                VersionChange::EndKeyUnderKit { namespace } => {
+                    format!(
+                        "ending a key that somebody else put under the name of a recovery kit of \
+                         {namespace}"
+                    )
+                }
             };
             if ending.is_empty() {
                 format!("to sign a new version {change}")
@@ -3122,6 +3131,18 @@ mod tests {
             },
             SecretPurpose::SignVersion {
                 change: VersionChange::StoodBefore {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::NameKeys {
+                    namespace: name("/home/bob"),
+                },
+                ending: Vec::new(),
+            },
+            SecretPurpose::SignVersion {
+                change: VersionChange::EndKeyUnderKit {
                     namespace: name("/home/bob"),
                 },
                 ending: Vec::new(),

@@ -867,6 +867,12 @@ fn left_out(version: &ndn_cert::RecoveryVersion) -> Vec<String> {
             left.relays.len(),
         ));
     }
+    if !left.roles.is_empty() {
+        lines.push(format!(
+            "{} entries that this program doesn't know were left out too.",
+            left.roles.len()
+        ));
+    }
     if left.settings {
         lines.push("Its settings were left out: they are those of a new identity.".into());
     }
