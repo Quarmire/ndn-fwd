@@ -3986,6 +3986,7 @@ dependencies = [
 name = "ndn-pair-code"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "hmac 0.13.0",
  "ndn-foundation-types",

@@ -2083,6 +2083,15 @@ fn link_phrase(w: &W<'_>) -> Option<String> {
             w.why(),
             w.secs("retry_secs", " in ", "")
         ),
+        "hub-code-refused" => {
+            "the server doesn't take the code: it isn't valid there any more, or \
+                               never was; make a new one on the server"
+                .to_owned()
+        }
+        "hub-holds-off" => "the server is there, but takes no links from this network for now: \
+                            somebody tried too often from there; try again in a minute, or from \
+                            another network"
+            .to_owned(),
         "peer-shutting-down" => "the other device is shutting down".to_owned(),
         "offline" => "this device is offline: it links again when it is back online".to_owned(),
         "no-path" => format!(
