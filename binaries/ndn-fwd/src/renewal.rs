@@ -162,18 +162,20 @@ mod tests {
             panic!("an invite enrolls at once")
         };
         let key: Name = enrolled.key.parse().unwrap();
+        let lifetime = Duration::from_secs(enrolled.validity_secs);
         let before = stored(device.path(), &key);
         let crate::enroll::tests::Node {
             admin, shutdown, ..
         } = node;
         let admin = Arc::new(admin);
-        // Validity periods are stored to the second.
+        // Validity periods are stored to the second; wait just past 1 s so
+        // `Before(lifetime - 1 s)` is due immediately instead of waiting ~16 s
+        // for `Fraction(0.999_999)` of a 180-day cert to elapse.
         tokio::time::sleep(Duration::from_millis(1_100)).await;
-        // Due at once: renew while nearly the whole lifetime is left.
         let cancel = CancellationToken::new();
         spawn_periodic(
             Arc::clone(&admin),
-            RenewBeforeConfig::Fraction(0.999_999),
+            RenewBeforeConfig::Before(lifetime.saturating_sub(Duration::from_secs(1))),
             cancel.clone(),
             &tokio_util::task::TaskTracker::new(),
         );
@@ -196,7 +198,7 @@ mod tests {
 
     /// A `renew_before` longer than the lifetime the CA issues never makes
     /// the timer renew in a loop (each new certificate due as it is issued).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn renew_before_longer_than_the_lifetime_does_not_renew_in_a_loop() {
         let (root_dev, device) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let node = node(root_dev.path(), device.path(), &["member-m1"]).await;

@@ -278,7 +278,7 @@ pub(crate) mod tests {
     /// Who hears that an approved request enrolled can enroll again at once,
     /// also while the node still asks for the namespace's newest trust
     /// context, to judge its other certificates, and nobody answers it.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_enrollment_told_of_no_longer_keeps_the_next_one_waiting() {
         let (root_dev, device) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let node = node(root_dev.path(), device.path(), &["member-m1"]).await;

@@ -777,9 +777,20 @@ async fn a_stopped_program_does_not_silence_the_others() {
         }
         (seq, live)
     });
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
     stopped.signal("STOP");
-    tokio::time::sleep(Duration::from_secs(8)).await;
+    within(10, "the stopped program is demoted", async {
+        loop {
+            let side = d.side().await;
+            if counter(&side, "stream_demoted") == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    // Keep sending past demotion so Carol's continuity and throughput are proven.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let side = d.side().await;
     assert_eq!(counter(&side, "stream_demoted"), 1, "{side}");
     stopped.signal("CONT");
