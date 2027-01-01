@@ -92,6 +92,22 @@ enum Command {
     },
     /// Display forwarder status.
     Status,
+    /// Unified "Why?" diagnostics for an NDN name (or `--node` for held
+    /// trust contexts and active local/learned PrefixAnnouncements).
+    Explain {
+        /// NDN name to diagnose (e.g. `/alice/notes/v=1`). Omit when using `--node`.
+        #[arg(required_unless_present = "node")]
+        name: Option<String>,
+        /// Print node-wide held trust contexts and active local/learned PrefixAnnouncements.
+        #[arg(long)]
+        node: bool,
+        /// Also fetch and validate live Data under `name` (`security/data-inspect`).
+        #[arg(long, conflicts_with = "node")]
+        inspect: bool,
+        /// Print raw JSON instead of human-readable output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Request graceful shutdown of the router.
     Shutdown,
 }
@@ -551,6 +567,90 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
             }
             print!("{out}");
         }
+        Command::Explain {
+            name,
+            node,
+            inspect,
+            json,
+        } => {
+            if *node {
+                let resp = mgmt.status_diagnostics().await.map_err(mgmt_error)?;
+                if !resp.is_ok() {
+                    anyhow::bail!(
+                        "status/diagnostics failed ({}): {}",
+                        resp.status_code,
+                        resp.status_text
+                    );
+                }
+                if *json {
+                    println!("{}", resp.status_text);
+                } else {
+                    let mut out = String::new();
+                    render_diagnostics_into(&mut out, &resp.status_text);
+                    print!("{out}");
+                }
+            } else {
+                let target_str = name
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("a name is required unless --node is passed"))?;
+                let target: ndn_packet::Name = target_str
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("bad NDN name {target_str:?}: {e}"))?;
+                let resp = mgmt.status_explain(&target).await.map_err(mgmt_error)?;
+                if !resp.is_ok() {
+                    anyhow::bail!(
+                        "status/explain failed ({}): {}",
+                        resp.status_code,
+                        resp.status_text
+                    );
+                }
+                let live_inspect = if *inspect {
+                    Some(
+                        mgmt.security_data_inspect(&target, std::time::Duration::from_secs(5))
+                            .await,
+                    )
+                } else {
+                    None
+                };
+                if *json {
+                    if let Some(Ok(ins)) = live_inspect {
+                        let base: serde_json::Value =
+                            serde_json::from_str(&resp.status_text).unwrap_or_default();
+                        let combined = serde_json::json!({
+                            "explain": base,
+                            "data_inspect": ins,
+                        });
+                        println!("{}", serde_json::to_string_pretty(&combined)?);
+                    } else {
+                        println!("{}", resp.status_text);
+                    }
+                } else {
+                    let mut out = String::new();
+                    render_explain_into(&mut out, &resp.status_text);
+                    if let Some(res) = live_inspect {
+                        match res {
+                            Ok(ins) => {
+                                out.push_str(&format!(
+                                    "live data: {} verdict={:?}",
+                                    ins.name, ins.verdict
+                                ));
+                                if let Some(signer) = ins.signer {
+                                    out.push_str(&format!(" signer={signer}"));
+                                }
+                                if !ins.detail.code.is_empty() {
+                                    out.push_str(&format!(" detail={}", ins.detail.code));
+                                }
+                                out.push('\n');
+                            }
+                            Err(e) => {
+                                out.push_str(&format!("live data: {}\n", mgmt_error(e)));
+                            }
+                        }
+                    }
+                    print!("{out}");
+                }
+            }
+        }
         Command::Shutdown => {
             let resp = mgmt.shutdown().await.map_err(mgmt_error)?;
             print_control_response(&resp);
@@ -560,6 +660,217 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn render_explain_into(out: &mut String, json: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        out.push_str(json);
+        out.push('\n');
+        return;
+    };
+    fn s(v: &serde_json::Value) -> &str {
+        v.as_str().unwrap_or("-")
+    }
+    out.push_str(&format!(
+        "name: {} (scope={}, verdict={})\n",
+        s(&v["name"]),
+        s(&v["scope"]),
+        s(&v["verdict"]),
+    ));
+    if let Some(reasons) = v["reasons"].as_array() {
+        for r in reasons {
+            if let Some(text) = r.as_str() {
+                out.push_str(&format!("  why: {text}\n"));
+            }
+        }
+    }
+    if let Some(suggestions) = v["suggestions"].as_array() {
+        for tip in suggestions {
+            if let Some(text) = tip.as_str() {
+                out.push_str(&format!("  fix: {text}\n"));
+            }
+        }
+    }
+    let fib = &v["fib"];
+    let matched = fib["matched_prefix"].as_str().unwrap_or("(none)");
+    let fanout = if fib["fanout"].as_bool() == Some(true) {
+        " [fanout]"
+    } else {
+        ""
+    };
+    out.push_str(&format!("route: {matched}{fanout}\n"));
+    if let Some(nhs) = fib["nexthops"].as_array() {
+        for nh in nhs {
+            let origins = nh["origins"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| "fib".to_owned());
+            let remote = nh["remote_uri"]
+                .as_str()
+                .map(|u| format!(" {u}"))
+                .unwrap_or_default();
+            let exp = nh["expires_in_secs"]
+                .as_u64()
+                .map(|sec| format!(" expires_in={sec}s"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "  -> face={} cost={} kind={} scope={} link={} origin={origins}{remote}{exp}\n",
+                nh["face_id"].as_u64().unwrap_or_default(),
+                nh["cost"].as_u64().unwrap_or_default(),
+                s(&nh["kind"]),
+                s(&nh["scope"]),
+                s(&nh["link_type"]),
+            ));
+        }
+    }
+    let strat = &v["strategy"];
+    let mode = if strat["explicit"].as_bool() == Some(true) {
+        "explicit"
+    } else {
+        "default"
+    };
+    let auto_part = strat["auto_choice"]
+        .as_str()
+        .map(|c| format!(" ({c})"))
+        .unwrap_or_default();
+    out.push_str(&format!(
+        "strategy: {} [{mode}]{auto_part}\n",
+        s(&strat["name"])
+    ));
+
+    let trust = &v["trust"];
+    let val = if trust["validator_enabled"].as_bool() == Some(true) {
+        "enabled"
+    } else {
+        "disabled"
+    };
+    out.push_str(&format!("trust: validator={val}"));
+    if trust["in_transit"].as_bool() == Some(true) {
+        out.push_str(" transit=yes");
+    }
+    if let Some(hc) = trust["held_context"].as_object() {
+        let fps = hc
+            .get("anchor_fingerprints")
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+            .and_then(|f| f.as_str())
+            .map(|f| &f[..f.len().min(16)])
+            .unwrap_or("-");
+        out.push_str(&format!(
+            " context={} v{} anchor={fps}… revocations={}",
+            hc.get("namespace").and_then(|x| x.as_str()).unwrap_or("-"),
+            hc.get("version")
+                .and_then(|x| x.as_u64())
+                .unwrap_or_default(),
+            hc.get("revocations_count")
+                .and_then(|x| x.as_u64())
+                .unwrap_or_default(),
+        ));
+    } else {
+        out.push_str(" context=none");
+    }
+    if let Some(sig) = trust["signing_identity"].as_str() {
+        out.push_str(&format!(" signs_as={sig}"));
+    }
+    out.push('\n');
+
+    let pa = &v["prefix_announcements"];
+    if let Some(local) = pa["local_matching"].as_object() {
+        out.push_str(&format!(
+            "local PA: {} ttl={}s\n",
+            local
+                .get("announced_prefix")
+                .and_then(|x| x.as_str())
+                .unwrap_or("-"),
+            local
+                .get("expiration_secs")
+                .and_then(|x| x.as_u64())
+                .unwrap_or_default(),
+        ));
+    }
+    if let Some(learned) = pa["learned_routes"].as_array() {
+        for r in learned {
+            let exp = r["expires_in_secs"]
+                .as_u64()
+                .map(|sec| format!(" expires_in={sec}s"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "learned PA: {} -> face={} cost={}{exp}\n",
+                s(&r["prefix"]),
+                r["face_id"].as_u64().unwrap_or_default(),
+                r["cost"].as_u64().unwrap_or_default(),
+            ));
+        }
+    }
+}
+
+fn render_diagnostics_into(out: &mut String, json: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        out.push_str(json);
+        out.push('\n');
+        return;
+    };
+    out.push_str("held trust contexts:\n");
+    match v["held_contexts"].as_array() {
+        Some(list) if !list.is_empty() => {
+            for c in list {
+                let fps = c["anchor_fingerprints"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|f| f.as_str())
+                            .map(|f| &f[..f.len().min(16)])
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "  {} v{}  anchors=[{fps}]  revocations={}\n",
+                    c["namespace"].as_str().unwrap_or("-"),
+                    c["version"].as_u64().unwrap_or_default(),
+                    c["revocations_count"].as_u64().unwrap_or_default(),
+                ));
+            }
+        }
+        _ => out.push_str("  (none)\n"),
+    }
+    out.push_str("local prefix announcements:\n");
+    match v["local_prefix_announcements"].as_array() {
+        Some(list) if !list.is_empty() => {
+            for p in list {
+                out.push_str(&format!(
+                    "  {}  ttl={}s\n",
+                    p["announced_prefix"].as_str().unwrap_or("-"),
+                    p["expiration_secs"].as_u64().unwrap_or_default(),
+                ));
+            }
+        }
+        _ => out.push_str("  (none)\n"),
+    }
+    out.push_str("learned prefix announcements:\n");
+    match v["learned_prefix_announcements"].as_array() {
+        Some(list) if !list.is_empty() => {
+            for p in list {
+                let exp = p["expires_in_secs"]
+                    .as_u64()
+                    .map(|sec| format!(" expires_in={sec}s"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "  {} -> face={} cost={}{exp}\n",
+                    p["prefix"].as_str().unwrap_or("-"),
+                    p["face_id"].as_u64().unwrap_or_default(),
+                    p["cost"].as_u64().unwrap_or_default(),
+                ));
+            }
+        }
+        _ => out.push_str("  (none)\n"),
+    }
 }
 
 /// The `security/identity-status` report as one line of `key=value`
