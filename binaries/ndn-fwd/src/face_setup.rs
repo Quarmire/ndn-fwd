@@ -336,19 +336,20 @@ async fn run_face_setup_inner(
                     tracing::warn!(target: "face.system", "serial face support not compiled in");
                 }
             }
-            ndn_config::FaceConfig::EtherMulticast { interface } => {
+            ndn_config::FaceConfig::EtherMulticast { interface, ad_hoc } => {
                 #[cfg(target_os = "linux")]
                 {
                     let id = id_for(face_idx);
                     match ndn_face::l2::MulticastEtherFace::new(id, interface) {
                         Ok(face) => {
+                            let face = face.ad_hoc(*ad_hoc);
                             let c = cancel.child_token();
                             engine.add_face_with_persistency(
                                 face,
                                 c,
                                 ndn_config::boot::CONFIGURED_FACE_PERSISTENCY,
                             );
-                            tracing::info!(target: "face.eth", iface=%interface, face=%id, "multicast ethernet face opened");
+                            tracing::info!(target: "face.eth", iface=%interface, face=%id, ad_hoc=%ad_hoc, "multicast ethernet face opened");
                         }
                         Err(e) => {
                             tracing::error!(target: "face.eth", iface=%interface, error=%e, "failed to open multicast ethernet face");
@@ -357,7 +358,7 @@ async fn run_face_setup_inner(
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    let _ = interface;
+                    let _ = (interface, ad_hoc);
                     tracing::warn!(target: "face.eth", "ether-multicast face only supported on Linux");
                 }
             }
@@ -491,6 +492,13 @@ async fn run_face_setup_inner(
                     let _ = radios;
                     tracing::warn!(target: "face.radio", "radio face support not compiled in (build with --features radio)");
                 }
+            }
+            ndn_config::FaceConfig::Ndr(ndr) => {
+                let _ = ndr;
+                tracing::warn!(
+                    target: "face.ndr",
+                    "ndr face is provided out-of-tree by the ndr crate and is not compiled into public ndn-fwd"
+                );
             }
         }
     }
