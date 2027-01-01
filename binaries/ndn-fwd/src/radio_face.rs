@@ -835,21 +835,15 @@ mod tests {
         let entries = vec![
             (
                 Name::from_str("/a/b").unwrap(),
-                Arc::new(FibEntry {
-                    nexthops: vec![to(radio, 0)],
-                }),
+                Arc::new(FibEntry::new(vec![to(radio, 0)])),
             ),
             (
                 Name::from_str("/c").unwrap(),
-                Arc::new(FibEntry {
-                    nexthops: vec![to(other, 0)],
-                }),
+                Arc::new(FibEntry::new(vec![to(other, 0)])),
             ),
             (
                 Name::from_str("/d").unwrap(),
-                Arc::new(FibEntry {
-                    nexthops: vec![to(other, 5), to(radio, 10)],
-                }),
+                Arc::new(FibEntry::new(vec![to(other, 5), to(radio, 10)])),
             ),
         ];
 
