@@ -62,6 +62,11 @@ impl ActiveIdentity {
         &self.signer
     }
 
+    /// The engine's security manager holding all enrolled signing identities.
+    pub(crate) fn security(&self) -> &Arc<SecurityManager> {
+        &self.security
+    }
+
     /// Every identity the daemon signs Data as, sorted by identity.
     pub(crate) fn signing_identities(&self) -> Vec<SigningIdentity> {
         self.security.signing_identities()

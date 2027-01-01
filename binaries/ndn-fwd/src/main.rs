@@ -75,6 +75,7 @@ mod own_certs;
 mod pairing;
 mod pib_vault;
 // The forwarder's own names: this device's names, for ForwardingHints.
+mod pa_announce;
 mod producer_region;
 // The named-radio medium face: `[[face]] kind="radio"` (one face over N radio
 // capabilities). Gated behind the `radio` feature.
@@ -1411,6 +1412,12 @@ async fn main() -> Result<()> {
     // it: forwarded by name. One naming its namespace has not.
     if let Some(identity) = &active_identity {
         producer_region::spawn(&engine, Arc::clone(identity), cancel.child_token());
+        pa_announce::spawn(
+            &engine,
+            Arc::clone(identity),
+            Arc::clone(&trust_keyring),
+            cancel.child_token(),
+        );
     }
     // QUIC links (`[[face]] kind = "quic"`, `[[peer]]`): admitted from the
     // held trust contexts and expected fingerprints, with this node's
