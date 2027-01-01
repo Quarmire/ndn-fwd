@@ -109,6 +109,8 @@ fn default_command_replay_cache() -> mgmt_ndn::CommandReplayCache {
 
 struct CliArgs {
     config_path: Option<PathBuf>,
+    role: Option<ndn_config::NodeRole>,
+    print_config: bool,
     log_level: Option<String>,
     list_modules: bool,
 }
@@ -557,6 +559,9 @@ USAGE:
 OPTIONS:
   -c, --config <path>       TOML config file (default: built-in defaults;
                             reference: binaries/ndn-fwd/ndn-fwd.default.toml)
+      --role <role>         apply operator role preset (device|gateway|relay);
+                            explicit keys in --config override preset defaults
+      --print-config        print the resolved effective TOML config and exit
       --log-level <level>   override the [logging] level
                             (trace|debug|info|warn|error)
       --modules             list tracing/observability module targets and exit
@@ -582,6 +587,8 @@ fn die_usage(msg: &str) -> ! {
 fn parse_args() -> CliArgs {
     let args: Vec<String> = std::env::args().collect();
     let mut config_path = None;
+    let mut role = None;
+    let mut print_config = false;
     let mut log_level = None;
     let mut list_modules = false;
     let mut i = 1;
@@ -602,6 +609,19 @@ fn parse_args() -> CliArgs {
                     None => die_usage("`--config` needs a value: a TOML config file path"),
                 }
             }
+            "--role" => {
+                i += 1;
+                match args.get(i) {
+                    Some(r) => match r.parse::<ndn_config::NodeRole>() {
+                        Ok(parsed) => role = Some(parsed),
+                        Err(e) => die_usage(&e.to_string()),
+                    },
+                    None => die_usage("`--role` needs a value: device, gateway, or relay"),
+                }
+            }
+            "--print-config" => {
+                print_config = true;
+            }
             "--log-level" => {
                 i += 1;
                 match args.get(i) {
@@ -620,6 +640,8 @@ fn parse_args() -> CliArgs {
     }
     CliArgs {
         config_path,
+        role,
+        print_config,
         log_level,
         list_modules,
     }
@@ -743,9 +765,13 @@ async fn main() -> Result<()> {
         None => None,
     };
     let fwd_config = match raw_toml.as_deref() {
-        Some(s) => s.parse::<ForwarderConfig>()?,
-        None => ForwarderConfig::default(),
+        Some(s) => ForwarderConfig::from_str_with_role(s, cli.role)?,
+        None => cli.role.map(ForwarderConfig::from_role).unwrap_or_default(),
     };
+    if cli.print_config {
+        print!("{}", fwd_config.to_toml_string()?);
+        return Ok(());
+    }
     // A build with ndn-link's test-only fault layer does not start unless the
     // configuration allows it (before anything is opened).
     #[cfg(feature = "quic")]
