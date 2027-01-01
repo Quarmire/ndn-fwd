@@ -1412,12 +1412,6 @@ async fn main() -> Result<()> {
     // it: forwarded by name. One naming its namespace has not.
     if let Some(identity) = &active_identity {
         producer_region::spawn(&engine, Arc::clone(identity), cancel.child_token());
-        pa_announce::spawn(
-            &engine,
-            Arc::clone(identity),
-            Arc::clone(&trust_keyring),
-            cancel.child_token(),
-        );
     }
     // QUIC links (`[[face]] kind = "quic"`, `[[peer]]`): admitted from the
     // held trust contexts and expected fingerprints, with this node's
@@ -1457,6 +1451,7 @@ async fn main() -> Result<()> {
     // a version signed by a CLI on this device (`revoke`, `recovery-kit`,
     // `recover`) at runtime; `security/identity-status` reports
     // `active_identity`.
+    let pa_keyring = Arc::clone(&trust_keyring);
     let trust_admin = Arc::new(
         context_adopt::TrustAdmin::new(context_adopt::TrustAdminParts {
             engine: engine.clone(),
@@ -1476,6 +1471,15 @@ async fn main() -> Result<()> {
             cancel: cancel.child_token(),
         }),
     );
+    if let Some(identity) = &active_identity {
+        pa_announce::spawn(
+            &engine,
+            Arc::clone(identity),
+            pa_keyring,
+            trust_admin.ns.events(),
+            cancel.child_token(),
+        );
+    }
     // The space groups local apps mark as followed are what the links tell
     // the relays this device uses (ndn-link.md §5.10).
     #[cfg(feature = "quic")]
