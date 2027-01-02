@@ -98,11 +98,13 @@ async fn run_face_setup_inner(
     };
     use crate::parse_bind_addr;
     let engine = engine.clone();
-    // With no `[[face]]` entries, start default UDP + TCP listeners on
-    // 0.0.0.0:6363 (matches NFD).
+    // With no `[[face]]` entries and no role preset, start default UDP + TCP
+    // listeners on 0.0.0.0:6363 (matches NFD). Role presets stay dial-only or
+    // honor explicit `face = []`.
     let face_configs: std::borrow::Cow<'_, [ndn_config::FaceConfig]> = if fwd_config
         .faces
         .is_empty()
+        && fwd_config.role.is_none()
     {
         tracing::info!(target: "face.system", "no [[face]] in config, using defaults: udp+tcp on 0.0.0.0:6363");
         std::borrow::Cow::Owned(vec![
@@ -533,11 +535,13 @@ async fn run_face_setup_inner(
     // With discovery on, `auto_*_pre_alloc` carry the pre-allocated
     // FaceIds; otherwise fresh ids are allocated here. Sockets are bound
     // either way.
+    let ether_ad_hoc = fwd_config.face_system.ether.ad_hoc;
     #[cfg(target_os = "linux")]
     for (pre_id, iface_name) in &auto_ether_pre_alloc {
         let id = *pre_id;
         match ndn_face::l2::MulticastEtherFace::new(id, iface_name) {
             Ok(face) => {
+                let face = face.ad_hoc(ether_ad_hoc);
                 let c = cancel.child_token();
                 engine.add_face_with_persistency(
                     face,
@@ -561,6 +565,7 @@ async fn run_face_setup_inner(
         tokio::spawn(async move {
             match ndn_face::net::MulticastUdpFace::ndn_default(addr, id).await {
                 Ok(face) => {
+                    let face = face.with_iface_name(iface_name.clone());
                     let face = if udp_ad_hoc { face.ad_hoc() } else { face };
                     eng.add_face_with_persistency(
                         face,
@@ -587,6 +592,7 @@ async fn run_face_setup_inner(
         udp_whitelist: fwd_config.face_system.udp.whitelist.clone(),
         udp_blacklist: fwd_config.face_system.udp.blacklist.clone(),
         ether_auto: fwd_config.face_system.ether.auto_multicast,
+        ether_ad_hoc,
         ether_whitelist: fwd_config.face_system.ether.whitelist.clone(),
         ether_blacklist: fwd_config.face_system.ether.blacklist.clone(),
         watch_interfaces: fwd_config.face_system.watch_interfaces,

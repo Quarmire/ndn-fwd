@@ -574,19 +574,12 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
             json,
         } => {
             if *node {
-                let resp = mgmt.status_diagnostics().await.map_err(mgmt_error)?;
-                if !resp.is_ok() {
-                    anyhow::bail!(
-                        "status/diagnostics failed ({}): {}",
-                        resp.status_code,
-                        resp.status_text
-                    );
-                }
+                let json_text = mgmt.status_diagnostics().await.map_err(mgmt_error)?;
                 if *json {
-                    println!("{}", resp.status_text);
+                    println!("{json_text}");
                 } else {
                     let mut out = String::new();
-                    render_diagnostics_into(&mut out, &resp.status_text);
+                    render_diagnostics_into(&mut out, &json_text);
                     print!("{out}");
                 }
             } else {
@@ -596,14 +589,7 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
                 let target: ndn_packet::Name = target_str
                     .parse()
                     .map_err(|e| anyhow::anyhow!("bad NDN name {target_str:?}: {e}"))?;
-                let resp = mgmt.status_explain(&target).await.map_err(mgmt_error)?;
-                if !resp.is_ok() {
-                    anyhow::bail!(
-                        "status/explain failed ({}): {}",
-                        resp.status_code,
-                        resp.status_text
-                    );
-                }
+                let json_text = mgmt.status_explain(&target).await.map_err(mgmt_error)?;
                 let live_inspect = if *inspect {
                     Some(
                         mgmt.security_data_inspect(&target, std::time::Duration::from_secs(5))
@@ -613,37 +599,36 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
                     None
                 };
                 if *json {
-                    if let Some(Ok(ins)) = live_inspect {
-                        let base: serde_json::Value =
-                            serde_json::from_str(&resp.status_text).unwrap_or_default();
-                        let combined = serde_json::json!({
-                            "explain": base,
-                            "data_inspect": ins,
-                        });
-                        println!("{}", serde_json::to_string_pretty(&combined)?);
-                    } else {
-                        println!("{}", resp.status_text);
-                    }
+                    let inspect_for_json =
+                        live_inspect.map(|r| r.map_err(|e| mgmt_error(e).to_string()));
+                    println!("{}", render_explain_json(&json_text, inspect_for_json)?);
                 } else {
                     let mut out = String::new();
-                    render_explain_into(&mut out, &resp.status_text);
+                    render_explain_into(&mut out, &json_text);
                     if let Some(res) = live_inspect {
                         match res {
                             Ok(ins) => {
                                 out.push_str(&format!(
                                     "live data: {} verdict={:?}",
-                                    ins.name, ins.verdict
+                                    escape_ctrl(&ins.name),
+                                    ins.verdict
                                 ));
                                 if let Some(signer) = ins.signer {
-                                    out.push_str(&format!(" signer={signer}"));
+                                    out.push_str(&format!(" signer={}", escape_ctrl(&signer)));
                                 }
                                 if !ins.detail.code.is_empty() {
-                                    out.push_str(&format!(" detail={}", ins.detail.code));
+                                    out.push_str(&format!(
+                                        " detail={}",
+                                        escape_ctrl(&ins.detail.code)
+                                    ));
                                 }
                                 out.push('\n');
                             }
                             Err(e) => {
-                                out.push_str(&format!("live data: {}\n", mgmt_error(e)));
+                                out.push_str(&format!(
+                                    "live data: {}\n",
+                                    escape_ctrl(&mgmt_error(e).to_string())
+                                ));
                             }
                         }
                     }
@@ -662,14 +647,52 @@ async fn run_nfd(cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Escape ASCII control characters (including ESC) so peer-influenced
+/// strings cannot inject terminal escape sequences.
+fn escape_ctrl(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_ascii_control() {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn render_explain_json<T: serde::Serialize>(
+    explain_json: &str,
+    live_inspect: Option<Result<T, String>>,
+) -> serde_json::Result<String> {
+    let Some(res) = live_inspect else {
+        return Ok(explain_json.to_owned());
+    };
+    let base: serde_json::Value = serde_json::from_str(explain_json).unwrap_or_default();
+    let combined = match res {
+        Ok(ins) => serde_json::json!({
+            "explain": base,
+            "data_inspect": ins,
+        }),
+        Err(err) => serde_json::json!({
+            "explain": base,
+            "data_inspect_error": err,
+        }),
+    };
+    serde_json::to_string_pretty(&combined)
+}
+
 fn render_explain_into(out: &mut String, json: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
-        out.push_str(json);
+        out.push_str(&escape_ctrl(json));
         out.push('\n');
         return;
     };
-    fn s(v: &serde_json::Value) -> &str {
-        v.as_str().unwrap_or("-")
+    fn s(v: &serde_json::Value) -> std::borrow::Cow<'_, str> {
+        escape_ctrl(v.as_str().unwrap_or("-"))
     }
     out.push_str(&format!(
         "name: {} (scope={}, verdict={})\n",
@@ -680,19 +703,19 @@ fn render_explain_into(out: &mut String, json: &str) {
     if let Some(reasons) = v["reasons"].as_array() {
         for r in reasons {
             if let Some(text) = r.as_str() {
-                out.push_str(&format!("  why: {text}\n"));
+                out.push_str(&format!("  why: {}\n", escape_ctrl(text)));
             }
         }
     }
     if let Some(suggestions) = v["suggestions"].as_array() {
         for tip in suggestions {
             if let Some(text) = tip.as_str() {
-                out.push_str(&format!("  fix: {text}\n"));
+                out.push_str(&format!("  fix: {}\n", escape_ctrl(text)));
             }
         }
     }
     let fib = &v["fib"];
-    let matched = fib["matched_prefix"].as_str().unwrap_or("(none)");
+    let matched = escape_ctrl(fib["matched_prefix"].as_str().unwrap_or("(none)"));
     let fanout = if fib["fanout"].as_bool() == Some(true) {
         " [fanout]"
     } else {
@@ -713,7 +736,7 @@ fn render_explain_into(out: &mut String, json: &str) {
                 .unwrap_or_else(|| "fib".to_owned());
             let remote = nh["remote_uri"]
                 .as_str()
-                .map(|u| format!(" {u}"))
+                .map(|u| format!(" {}", escape_ctrl(u)))
                 .unwrap_or_default();
             let exp = nh["expires_in_secs"]
                 .as_u64()
@@ -737,7 +760,7 @@ fn render_explain_into(out: &mut String, json: &str) {
     };
     let auto_part = strat["auto_choice"]
         .as_str()
-        .map(|c| format!(" ({c})"))
+        .map(|c| format!(" ({})", escape_ctrl(c)))
         .unwrap_or_default();
     out.push_str(&format!(
         "strategy: {} [{mode}]{auto_part}\n",
@@ -764,7 +787,7 @@ fn render_explain_into(out: &mut String, json: &str) {
             .unwrap_or("-");
         out.push_str(&format!(
             " context={} v{} anchor={fps}… revocations={}",
-            hc.get("namespace").and_then(|x| x.as_str()).unwrap_or("-"),
+            escape_ctrl(hc.get("namespace").and_then(|x| x.as_str()).unwrap_or("-")),
             hc.get("version")
                 .and_then(|x| x.as_u64())
                 .unwrap_or_default(),
@@ -776,7 +799,7 @@ fn render_explain_into(out: &mut String, json: &str) {
         out.push_str(" context=none");
     }
     if let Some(sig) = trust["signing_identity"].as_str() {
-        out.push_str(&format!(" signs_as={sig}"));
+        out.push_str(&format!(" signs_as={}", escape_ctrl(sig)));
     }
     out.push('\n');
 
@@ -784,10 +807,12 @@ fn render_explain_into(out: &mut String, json: &str) {
     if let Some(local) = pa["local_matching"].as_object() {
         out.push_str(&format!(
             "local PA: {} ttl={}s\n",
-            local
-                .get("announced_prefix")
-                .and_then(|x| x.as_str())
-                .unwrap_or("-"),
+            escape_ctrl(
+                local
+                    .get("announced_prefix")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("-")
+            ),
             local
                 .get("expiration_secs")
                 .and_then(|x| x.as_u64())
@@ -812,7 +837,7 @@ fn render_explain_into(out: &mut String, json: &str) {
 
 fn render_diagnostics_into(out: &mut String, json: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
-        out.push_str(json);
+        out.push_str(&escape_ctrl(json));
         out.push('\n');
         return;
     };
@@ -832,7 +857,7 @@ fn render_diagnostics_into(out: &mut String, json: &str) {
                     .unwrap_or_default();
                 out.push_str(&format!(
                     "  {} v{}  anchors=[{fps}]  revocations={}\n",
-                    c["namespace"].as_str().unwrap_or("-"),
+                    escape_ctrl(c["namespace"].as_str().unwrap_or("-")),
                     c["version"].as_u64().unwrap_or_default(),
                     c["revocations_count"].as_u64().unwrap_or_default(),
                 ));
@@ -846,7 +871,7 @@ fn render_diagnostics_into(out: &mut String, json: &str) {
             for p in list {
                 out.push_str(&format!(
                     "  {}  ttl={}s\n",
-                    p["announced_prefix"].as_str().unwrap_or("-"),
+                    escape_ctrl(p["announced_prefix"].as_str().unwrap_or("-")),
                     p["expiration_secs"].as_u64().unwrap_or_default(),
                 ));
             }
@@ -863,7 +888,7 @@ fn render_diagnostics_into(out: &mut String, json: &str) {
                     .unwrap_or_default();
                 out.push_str(&format!(
                     "  {} -> face={} cost={}{exp}\n",
-                    p["prefix"].as_str().unwrap_or("-"),
+                    escape_ctrl(p["prefix"].as_str().unwrap_or("-")),
                     p["face_id"].as_u64().unwrap_or_default(),
                     p["cost"].as_u64().unwrap_or_default(),
                 ));
@@ -2280,5 +2305,75 @@ mod ctl_tests {
         );
         assert!(out.contains("WARNING this daemon was built with"), "{out}");
         assert!(out.contains("rebuild ndn-fwd without"), "{out}");
+    }
+
+    #[test]
+    fn explain_json_includes_data_inspect_error() {
+        let out = render_explain_json(
+            r#"{"name":"/alice","verdict":"ok"}"#,
+            Some(Err::<serde_json::Value, _>("timeout".to_owned())),
+        )
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["explain"]["name"], "/alice");
+        assert_eq!(v["data_inspect_error"], "timeout");
+    }
+
+    #[test]
+    fn render_explain_and_diagnostics_escape_ansi() {
+        let esc_json = serde_json::json!({
+            "name": "/evil/\x1b[31mred",
+            "scope": "global",
+            "verdict": "ok",
+            "reasons": ["note \x1b]0;title\x07"],
+            "suggestions": [],
+            "fib": {
+                "matched_prefix": "/evil/\x1b[31m",
+                "fanout": false,
+                "nexthops": [{
+                    "face_id": 1,
+                    "cost": 1,
+                    "kind": "Udp",
+                    "scope": "non-local",
+                    "link_type": "point-to-point",
+                    "remote_uri": "udp://\x1b[2Jhost",
+                    "origins": ["static"]
+                }]
+            },
+            "strategy": {"name": "/s", "explicit": false},
+            "trust": {
+                "validator_enabled": true,
+                "in_transit": false,
+                "held_context": {
+                    "namespace": "/ns/\x1b[32m",
+                    "version": 1,
+                    "anchor_fingerprints": ["abcd"],
+                    "revocations_count": 0
+                }
+            },
+            "prefix_announcements": {
+                "local_matching": {"announced_prefix": "/pa/\x1b[33m", "expiration_secs": 10},
+                "learned_routes": [{"prefix": "/lp/\x1b[34m", "face_id": 1, "cost": 5}]
+            }
+        })
+        .to_string();
+        let mut exp_out = String::new();
+        render_explain_into(&mut exp_out, &esc_json);
+        assert!(!exp_out.contains('\x1b'), "raw ESC leaked:\n{exp_out}");
+        assert!(!exp_out.contains('\x07'), "raw BEL leaked:\n{exp_out}");
+        assert!(exp_out.contains(r"\u{1b}[31mred"), "{exp_out}");
+
+        let diag_json = serde_json::json!({
+            "held_contexts": [{"namespace": "/ns/\x1b[32m", "version": 1, "anchor_fingerprints": ["abcd"], "revocations_count": 0}],
+            "local_prefix_announcements": [{"announced_prefix": "/pa/\x1b[33m", "expiration_secs": 10}],
+            "learned_prefix_announcements": [{"prefix": "/lp/\x1b[34m", "face_id": 1, "cost": 5}]
+        })
+        .to_string();
+        let mut diag_out = String::new();
+        render_diagnostics_into(&mut diag_out, &diag_json);
+        assert!(!diag_out.contains('\x1b'), "raw ESC leaked:\n{diag_out}");
+        assert!(diag_out.contains(r"\u{1b}[32m"), "{diag_out}");
+        assert!(diag_out.contains(r"\u{1b}[33m"), "{diag_out}");
+        assert!(diag_out.contains(r"\u{1b}[34m"), "{diag_out}");
     }
 }

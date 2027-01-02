@@ -9,10 +9,10 @@
 //! - prefix: `<ns>`
 //! - origin: `origin::AUTOCONF` (66) — never collides with static, app, or
 //!   `32=PA` routes
-//! - cost: [`LAN_DISCOVERY_COST`] (100) — higher than `32=PA` learned routes
-//!   (10) and direct QUIC/static links (0–20), so unicast traffic automatically
-//!   prefers direct/learned paths while sync (`32=sync` / `ROUTE_FANOUT`) fans
-//!   out across shared media too
+//! - cost: [`LAN_DISCOVERY_COST`] (4096) — higher than `PREFIX_ANN_ROUTE_COST`
+//!   (2048) and `JOINED_ROUTE_COST` (1010), and below `HELD_ROUTE_COST` (10_000),
+//!   so direct/learned/joined paths win unicast traffic while sync
+//!   (`32=sync` / `ROUTE_FANOUT`) fans out across shared media too
 //! - flags: `route_flags::CHILD_INHERIT`
 //!
 //! Fail-closed invariants:
@@ -36,23 +36,27 @@ use ndn_transport::{FaceId, FaceScope, LinkType};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-/// Fallback cost for trust-context-scoped shared-medium routes (above learned
-/// `32=PA` cost 10 and direct links, so direct unicast wins once discovered).
-pub(crate) const LAN_DISCOVERY_COST: u32 = 100;
+/// Fallback cost for trust-context-scoped shared-medium routes — above
+/// `PREFIX_ANN_ROUTE_COST` (2048) and `JOINED_ROUTE_COST` (1010), and below
+/// `HELD_ROUTE_COST` (10_000).
+pub(crate) const LAN_DISCOVERY_COST: u32 = 4096;
 
 /// Start the trust-context-scoped LAN / shared-medium route reconciler.
 /// Runs even on verify-only nodes (no signing identity required).
+/// When `allowlist` is non-empty, only contexts matching an entry are bound.
 pub(crate) fn spawn(
     engine: &ForwarderEngine,
     keyring: Arc<Keyring>,
     mut trust_events: broadcast::Receiver<TrustEvent>,
+    allowlist: &[Name],
     cancel: CancellationToken,
 ) {
     let engine = engine.clone();
+    let allowlist = allowlist.to_vec();
     let mut face_changes = engine.faces().subscribe_changes();
     tokio::spawn(async move {
         let mut active = BTreeSet::new();
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &allowlist, &mut active);
 
         loop {
             tokio::select! {
@@ -76,7 +80,7 @@ pub(crate) fn spawn(
                     }
                 },
             }
-            reconcile(&engine, &keyring, &mut active);
+            reconcile(&engine, &keyring, &allowlist, &mut active);
         }
     });
 }
@@ -96,9 +100,11 @@ fn shared_medium_faces(engine: &ForwarderEngine) -> Vec<FaceId> {
 }
 
 /// Reconcile `origin::AUTOCONF` routes against `keyring.contexts() × shared_medium_faces`.
+/// When `allowlist` is non-empty, only contexts whose namespace matches an entry are bound.
 pub(crate) fn reconcile(
     engine: &ForwarderEngine,
     keyring: &Keyring,
+    allowlist: &[Name],
     active: &mut BTreeSet<(Name, u64)>,
 ) {
     let shared_faces = shared_medium_faces(engine);
@@ -108,6 +114,9 @@ pub(crate) fn reconcile(
         for ctx in keyring.contexts() {
             let ns = ctx.namespace();
             if ns.is_empty() || ns.is_host_scoped() {
+                continue;
+            }
+            if !allowlist.is_empty() && !allowlist.contains(ns) {
                 continue;
             }
             for &face_id in &shared_faces {
@@ -275,7 +284,7 @@ mod tests {
         let mut active = BTreeSet::new();
 
         // 1. No held trust contexts -> zero routes installed.
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &[], &mut active);
         assert!(active.is_empty());
         assert!(
             engine
@@ -284,10 +293,10 @@ mod tests {
                 .is_none()
         );
 
-        // 2. Adopt `/alice` -> installed on mcast + adhoc ONLY (never p2p or local), cost 100.
+        // 2. Adopt `/alice` -> installed on mcast + adhoc ONLY (never p2p or local), cost 4096.
         let alice_ctx = make_context("/alice");
         keyring.adopt(alice_ctx).unwrap();
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &[], &mut active);
 
         let alice = Name::from_str("/alice").unwrap();
         let fib_entry = engine
@@ -312,14 +321,24 @@ mod tests {
                 .all(|n| n.cost == LAN_DISCOVERY_COST)
         );
 
-        // 3. Learned 32=PA route at cost 10 on p2p wins cheapest unicast nexthop while
-        //    leaving AUTOCONF routes intact.
+        // 3. Learned 32=PA route (PREFIX_ANN_ROUTE_COST = 2048) and joined route
+        //    (JOINED_ROUTE_COST = 1010) both beat LAN_DISCOVERY_COST (4096), while
+        //    LAN_DISCOVERY_COST stays below HELD_ROUTE_COST (10_000).
+        const PREFIX_ANN_ROUTE_COST: u32 = 2048;
+        const JOINED_ROUTE_COST: u32 = 1010;
+        const HELD_ROUTE_COST: u32 = 10_000;
+        const {
+            assert!(LAN_DISCOVERY_COST > PREFIX_ANN_ROUTE_COST);
+            assert!(LAN_DISCOVERY_COST > JOINED_ROUTE_COST);
+            assert!(LAN_DISCOVERY_COST < HELD_ROUTE_COST);
+        }
+
         engine.rib().add(
             &alice,
             RibRoute {
                 face_id: p2p_id,
                 origin: origin::PREFIX_ANN,
-                cost: 10,
+                cost: PREFIX_ANN_ROUTE_COST,
                 flags: route_flags::CHILD_INHERIT,
                 expires_at: None,
             },
@@ -327,11 +346,11 @@ mod tests {
         engine.rib().apply_to_fib(&alice, &engine.fib());
         let after_pa = engine.fib().get(&alice).unwrap();
         assert_eq!(after_pa.nexthops[0].face_id, p2p_id);
-        assert_eq!(after_pa.nexthops[0].cost, 10);
+        assert_eq!(after_pa.nexthops[0].cost, PREFIX_ANN_ROUTE_COST);
 
         // 4. Forgetting `/alice` withdraws AUTOCONF routes without touching PREFIX_ANN route.
         keyring.forget(&alice);
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &[], &mut active);
         assert!(active.is_empty());
         let after_forget = engine.fib().get(&alice).unwrap();
         assert_eq!(after_forget.nexthops.len(), 1);
@@ -356,7 +375,7 @@ mod tests {
 
         let face_rx = engine.faces().subscribe_changes();
         let mut active = BTreeSet::new();
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &[], &mut active);
         assert!(active.is_empty(), "no shared-medium faces yet");
 
         // Hotplug a new multicast face -> FaceTable::subscribe_changes wakes.
@@ -373,7 +392,7 @@ mod tests {
         );
         assert!(face_rx.has_changed().unwrap());
 
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &[], &mut active);
         assert!(
             engine
                 .fib()
@@ -390,8 +409,48 @@ mod tests {
 
         // Removing the face clears active routes cleanly.
         engine.remove_face(mcast_id);
-        reconcile(&engine, &keyring, &mut active);
+        reconcile(&engine, &keyring, &[], &mut active);
         assert!(active.is_empty());
+
+        cancel.cancel();
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn allowlist_restricts_bound_namespaces() {
+        let (engine, handle) = EngineBuilder::new(ndn_engine::EngineConfig::default())
+            .build()
+            .await
+            .unwrap();
+        let keyring = Arc::new(Keyring::new());
+        let cancel = CancellationToken::new();
+
+        let office = Name::from_str("/office").unwrap();
+        let home = Name::from_str("/home").unwrap();
+        keyring.adopt(make_context("/office")).unwrap();
+        keyring.adopt(make_context("/home")).unwrap();
+
+        let mcast_id = engine.faces().alloc_id();
+        engine.add_face_with_persistency(
+            DummyFace {
+                id: mcast_id,
+                kind: FaceKind::Udp,
+                scope: FaceScope::NonLocal,
+                link_type: LinkType::MultiAccess,
+            },
+            cancel.child_token(),
+            FacePersistency::Permanent,
+        );
+
+        let allowlist = [office.clone()];
+        let mut active = BTreeSet::new();
+        reconcile(&engine, &keyring, &allowlist, &mut active);
+
+        assert!(engine.fib().get(&office).is_some());
+        assert!(
+            engine.fib().get(&home).is_none(),
+            "unlisted namespace must not be bound when allowlist is non-empty"
+        );
 
         cancel.cancel();
         handle.shutdown().await;

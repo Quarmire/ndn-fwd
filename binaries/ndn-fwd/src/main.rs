@@ -771,7 +771,7 @@ async fn main() -> Result<()> {
         None => cli.role.map(ForwarderConfig::from_role).unwrap_or_default(),
     };
     if cli.print_config {
-        print!("{}", fwd_config.to_toml_string()?);
+        print!("{}", fwd_config.to_redacted_toml_string()?);
         return Ok(());
     }
     // A build with ndn-link's test-only fault layer does not start unless the
@@ -1472,12 +1472,29 @@ async fn main() -> Result<()> {
             cancel: cancel.child_token(),
         }),
     );
-    lan_discovery::spawn(
-        &engine,
-        Arc::clone(&pa_keyring),
-        trust_admin.ns.events(),
-        cancel.child_token(),
-    );
+    if fwd_config.discovery.trust_context_lan {
+        let mut allowlist = Vec::new();
+        for ns_str in &fwd_config.discovery.trust_context_lan_namespaces {
+            match ns_str.parse::<ndn_packet::Name>() {
+                Ok(ns) => allowlist.push(ns),
+                Err(e) => {
+                    tracing::warn!(target: "discovery", namespace=%ns_str, error=%e, "discovery: invalid trust_context_lan_namespaces entry, skipping");
+                }
+            }
+        }
+        // Fail closed if the operator supplied an allowlist and none of it parsed.
+        if !fwd_config.discovery.trust_context_lan_namespaces.is_empty() && allowlist.is_empty() {
+            tracing::warn!(target: "discovery", "discovery: trust_context_lan enabled with allowlist, but no valid namespaces parsed; skipping LAN discovery");
+        } else {
+            lan_discovery::spawn(
+                &engine,
+                Arc::clone(&pa_keyring),
+                trust_admin.ns.events(),
+                &allowlist,
+                cancel.child_token(),
+            );
+        }
+    }
     if let Some(identity) = &active_identity {
         pa_announce::spawn(
             &engine,
