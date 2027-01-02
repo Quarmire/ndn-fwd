@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(
             pending[0].data_requires_cut,
-            ["admin", "guest", "member", "node"]
+            ["admin", "guest", "member", "node", "service"]
         );
         assert_eq!(status_notices(&pending), Vec::<String>::new());
 
@@ -378,7 +378,7 @@ mod tests {
             [
                 "/home/bob: Data of lapsed keys is refused only for roles guest; to refuse it \
                  for every role, run on the root device: ndn-fwd schema data-requires-cut \
-                 admin,member,node,guest --namespace /home/bob"
+                 admin,member,node,guest,service --namespace /home/bob"
             ]
         );
     }
