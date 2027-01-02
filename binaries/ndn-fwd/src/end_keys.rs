@@ -290,7 +290,10 @@ mod tests {
     #[test]
     fn a_context_listing_fewer_than_every_role_is_told_the_command_that_lists_them_all() {
         assert_eq!(
-            data_requires_cut_notice(&ns(), &roles(&["admin", "guest", "member", "node"])),
+            data_requires_cut_notice(
+                &ns(),
+                &roles(&["admin", "guest", "member", "node", "service"])
+            ),
             None
         );
         assert_eq!(
@@ -298,7 +301,7 @@ mod tests {
             Some(
                 "/home/bob: Data of lapsed keys is refused only for roles guest; to refuse it \
                  for every role, run on the root device: ndn-fwd schema data-requires-cut \
-                 admin,member,node,guest --namespace /home/bob"
+                 admin,member,node,guest,service --namespace /home/bob"
             )
         );
         let some = data_requires_cut_notice(&ns(), &roles(&["guest", "member"])).unwrap();
