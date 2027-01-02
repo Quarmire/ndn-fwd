@@ -75,6 +75,7 @@ mod own_certs;
 mod pairing;
 mod pib_vault;
 // The forwarder's own names: this device's names, for ForwardingHints.
+mod lan_discovery;
 mod pa_announce;
 mod producer_region;
 // The named-radio medium face: `[[face]] kind="radio"` (one face over N radio
@@ -1470,6 +1471,12 @@ async fn main() -> Result<()> {
             links: links.clone(),
             cancel: cancel.child_token(),
         }),
+    );
+    lan_discovery::spawn(
+        &engine,
+        Arc::clone(&pa_keyring),
+        trust_admin.ns.events(),
+        cancel.child_token(),
     );
     if let Some(identity) = &active_identity {
         pa_announce::spawn(
